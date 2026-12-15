@@ -20,6 +20,7 @@ sin conexiones a ninguna web, sin hilos ni revisiones periódicas.
 | Varias copias a la vez | Cada una crea su video sin pelear la pantalla | ✅ medido (2 copias) |
 | Marco, tamaño y lugar | Barra de título (mover, minimizar); el juego no puede agrandarla, ponerla encima de todo ni minimizarla | ✅ medido |
 | Ratón encerrado al jugar | Con la ventana al frente y el puntero dentro del área de dibujo, el ratón queda encerrado ahí (jugando, el juego deja de encerrarlo y se escapaba). **Manteniendo Alt** queda libre para ir a otra ventana; Alt+Tab también sirve. En el marco no se toca (para mover la ventana) | ⬜ ver jugando |
+| La mira no gira sola | Si el juego prepara el ratón con su ventana detrás, el eje quedaba en 2147483648 y al volver la mira se iba al piso o giraba. Ahora empieza en cero (`pruebas/prueba_mira.c`) | 🟡 probado aparte, falta jugando |
 | Sigue andando sin el foco | Ignora el "perdiste el foco" (`WM_ACTIVATEAPP`) | ⬜ ver jugando |
 | Ratón | La pantalla se "estira" alrededor de la esquina del área de dibujo para que mida lo que la imagen (1024×768). El ejecutable está empaquetado y se salta la entrada de user32, así que el cursor y los mensajes del ratón se escalan en win32u (`NtUserGetCursorPos`, `NtUserPeekMessage`, `NtUserGetMessage`); en user32 quedan `SetCursorPos`, `ClipCursor`, `GetCursorInfo` y los rectángulos de la ventana | ✅ visto en el lobby (2 ventanas, también la de la derecha) |
 
