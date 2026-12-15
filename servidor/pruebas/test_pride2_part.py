@@ -52,6 +52,7 @@ def test_pride2():
     check('nombre libre -> 17/1d 00', run(B, 0x17, 0x00, bytes.fromhex('18500052004f00560049004e004300490041004e004f00530000000000000000')) == [('17/1d', '00' * 16)])
     r = run(B, 0x17, 0x00, bytes.fromhex('18500052004f00560049004e004300490041004e004f00530006500052004f00'))
     check('crear PROVINCIANOS -> 17/01 (GUION2)', r == [('17/01', ref('01:30:32.855', 'B', '17/01'))], r)
+    con.execute('UPDATE pride_creaciones SET creado=? WHERE cuenta=?', (time.time() - 3600, 'CuentaA01')); con.commit()   # hace 1 h (con la fecha de la grabacion la espera de 7 dias ya vencio)
     r = run(A, 0x17, 0x00, bytes.fromhex('16700052004f00560049004e004300490041004e004f00000000000000000000'))
     check('A en espera -> aviso + 17/1d e2 (GUION2)', r == [('17/1d', ref('01:30:50.347', 'A', '17/1d'))]
           and len(avisos['CuentaA01']) == 1 and avisos['CuentaA01'][0].startswith('Ya creaste un pride hace poco. Podras crear otro en '), (r, avisos))

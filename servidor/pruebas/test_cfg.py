@@ -1,4 +1,5 @@
 """Verifica la config generada contra las 10 salas grabadas: room_cfg_bytes(parse(cliente)) == cfg del 16/05 real."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import sys, os, json, importlib.util
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))

@@ -1,5 +1,6 @@
 """Valida el flujo de UNIRSE sin el juego: A crea sala; B pide lista, VE la sala de A,
 y manda 16/06 (unirse). Comprueba que el servidor responde 16/07+16/05 (unirse aceptado)."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))

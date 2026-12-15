@@ -31,6 +31,9 @@ servidor/launcher.db
 *.pcapng
 *.pkl
 *_ejemplos.json
+# Capturas descifradas que usan las pruebas (ver servidor/pruebas/LEEME.md)
+servidor/pruebas/inv/
+servidor/pruebas/*_ref.txt
 
 # --- 2. NO ES NUESTRO: archivos del cliente del juego -------------------------
 *.xfs

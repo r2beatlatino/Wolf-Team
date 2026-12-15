@@ -4,8 +4,8 @@ Copia de las pruebas (antes en la carpeta temporal de la sesión). Se corren con
 
     python pruebas\test_recorrido.py
 
-Cada prueba usa su propia base temporal (variable WV_CUENTAS_DB), así que no tocan
-`datos/cuentas_local.db`.
+Cada prueba usa su propia base temporal: o pone `WV_CUENTAS_DB`, o empieza con `import _base_temporal`. Sin eso
+escribiría en la base real (`servidor/datos/cuentas_local.db`); `probar_nada_prohibido.py` lo comprueba.
 
 | Prueba | Qué cubre |
 |---|---|
@@ -17,6 +17,8 @@ Cada prueba usa su propia base temporal (variable WV_CUENTAS_DB), así que no to
 | test_inventario.py | inventario, tienda, WC, paquetes, cajas (contra GUION y GUION2) |
 | test_regalos.py | buzón de regalos |
 | test_amigos_pride.py | amigos (buddy) y pride (contra GUION, PARTIDA y GUION2) |
+| test_comandos.py | comandos del chat: !reclamar, !desechar, !submaster, !quitarsub |
+| test_listos.py | al iniciar entran solo el master y los Listo |
 | test_integracion.py | módulos a través del servidor |
 | test_recorrido.py | recorrido completo A y B a la vez |
 | test_conquest.py | Conquest: banderas, 5 rondas, empate y abandono (contra PERFILES) |
@@ -28,6 +30,7 @@ Cada prueba usa su propia base temporal (variable WV_CUENTAS_DB), así que no to
 | test_grabador.py | grabador para un amigo: no guarda el login |
 | test_lista_vivo.py / test_pride_listas.py / test_servidores.py | lista de salas en vivo, pride en listas, volver a la lista de servidores |
 
-Los archivos de datos (inv/, *.pkl, *.txt) son capturas descifradas: NO se suben a git.
+Los archivos de datos (inv/, *.pkl, *_ref.txt) son capturas descifradas: NO se suben a git. Para que las
+comparaciones den igual, los nombres van cambiados por los de siempre (CuentaA01, CuentaB02; mismo largo).
 La mayoría compara contra **grabaciones propias** (carpetas `proxy-game-*` en `servidor/`, hechas con el
 grabador): sin ellas esas pruebas no corren. Las grabaciones tienen datos de tu cuenta y nunca se suben.

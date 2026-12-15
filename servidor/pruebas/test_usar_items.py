@@ -1,5 +1,6 @@
 """Usar articulos (14/1a -> 14/1b): Reset Win/Lose, Reset Kill/Death y Change Call Sign (usar_items.py).
 Contra la grabacion online ROPA2 (20/11):  python pruebas/test_usar_items.py"""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import os
 import sys
 import struct

@@ -1,6 +1,7 @@
 """BLOQUE 2 completo con 2 cuentas simuladas (A = master, B = invitado):
 crear, unirse por numero, cargado, cambiar equipo, Listo, chat, opciones, expulsar,
 volver a entrar, salir del master -> pase de master a B."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os, json
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))
@@ -37,6 +38,7 @@ res=[]
 def check(nombre, ok, detalle=''):
     res.append(ok); print(('OK   ' if ok else 'FALLA'), nombre, detalle)
 
+nB = ll._parse_login_user(enc(loginB, 0), t3).encode()   # el nombre que trae la grabacion de cada uno
 async def main():
     g,ns,rmap,ros=ll.principal_responder_data(A1)
     scr=os.path.dirname(os.path.abspath(__file__))
@@ -50,7 +52,7 @@ async def main():
     await B.send(msg(0x16,0x06,bytes([1])+bytes(15))); rb=await B.rd(); ra=await A.rd()
     st=get(rb,0x16,0x05)
     check('unirse: B recibe 16/07 + 16/05', '16/07' in ops(rb) and bool(st))
-    check('unirse: A recibe la ficha de B', any(b[28:28+b[27]]==b'CuentaA01' for b in get(ra,0x16,0x07)), ops(ra))
+    check('unirse: A recibe la ficha de B', any(b[28:28+b[27]]==nB for b in get(ra,0x16,0x07)), ops(ra))
     check('16/05: master=jugador 0, sala 1', bool(st) and st[0][2]==0 and st[0][3]==1)
     tl=st[0][5] if st else 0
     check('16/05: la config dice 2 jugadores', bool(st) and st[0][6+tl+26]==2)

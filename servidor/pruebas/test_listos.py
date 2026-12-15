@@ -1,5 +1,6 @@
 """Al INICIAR entran solo el master y los que dieron Listo (15/12): con 3 en la sala y uno sin Listo, el
 "empieza" (16/19 con ceros) llega al master y al Listo, no al otro, que se queda en la sala."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os, re
 WV = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))

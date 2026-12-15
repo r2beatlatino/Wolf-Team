@@ -1,5 +1,6 @@
 """BLOQUE 5: fin NATURAL de la partida. Formatos contra la captura FINAL + reloj y puntos
 (con tiempo/puntos acortados para no esperar 10 minutos)."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))

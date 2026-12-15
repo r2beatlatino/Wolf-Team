@@ -92,10 +92,19 @@ def reves():
         sys.exit(2)
 
 
+def pruebas_sin_base_temporal(raiz):
+    """Cada test_*.py usa una base temporal. Sin eso escribe cuentas y partidas en la base real (paso el 15/12)."""
+    d = os.path.join(raiz, 'servidor', 'pruebas')
+    return [('servidor/pruebas/' + n, 'no usa base temporal (falta "import _base_temporal")')
+            for n in sorted(os.listdir(d)) if n.startswith('test_') and n.endswith('.py') and n != 'test_pride2_part.py'
+            and not re.search(r"^import _base_temporal|os\.environ\['WV_CUENTAS_DB'\]\s*=",
+                              open(os.path.join(d, n), encoding='utf-8').read(), re.M)]
+
+
 def main():
     reves()
     archivos = subprocess.run(['git', 'ls-files', '-z'], capture_output=True, cwd=RAIZ).stdout.decode('utf-8').split('\0')
-    malos = problemas(RAIZ, [a for a in archivos if a])
+    malos = problemas(RAIZ, [a for a in archivos if a]) + pruebas_sin_base_temporal(RAIZ)
     if not malos:
         print('→ TODO BIEN (', len(archivos) - 1, 'archivos revisados )')
         return

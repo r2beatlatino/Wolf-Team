@@ -7,6 +7,7 @@ Esta prueba repite una grabacion real trozo a trozo con ese recorte y comprueba:
   - que todos los demas mensajes se siguen descifrando igual.
     python pruebas/test_grabador.py
 """
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import glob
 import json
 import os
