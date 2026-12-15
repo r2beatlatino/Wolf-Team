@@ -2,3 +2,4 @@
 .github/** text eol=lf
 *.exe binary
 *.xfs binary
+*.dll binary

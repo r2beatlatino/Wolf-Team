@@ -23,7 +23,7 @@ import tempfile
 RAIZ = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True,
                       cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
 
-BINARIOS_PERMITIDOS = set()          # (ninguno por ahora)
+BINARIOS_PERMITIDOS = {'cliente/d3d9/d3d9.dll'}   # nuestro dll: sale de cliente/d3d9/fuente (GitHub lo comprueba)
 TIPOS = ('.xfs', '.exe', '.dll', '.sys', '.dtx', '.png', '.jpg', '.jpeg', '.bmp', '.db', '.db-wal', '.db-shm',
          '.sqlite', '.bin', '.dat', '.pak', '.jsonl', '.pcapng', '.etl', '.pkl', '.zip', '.rar', '.7z', '.key', '.pem')
 NOMBRES = re.compile(r'(?:^|/)(?:cuentas_local\.db|[^/]*seed[^/]*\.bin|[^/]*_ejemplos\.json)$', re.I)

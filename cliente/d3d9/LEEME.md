@@ -1,0 +1,41 @@
+# cliente/d3d9 — nuestro `d3d9.dll`: modo ventana
+
+WolfTeam no trae modo ventana, y en pantalla completa la segunda copia del juego no puede crear su video
+("A hardware TnL device was unable to be created"). Este dll lo resuelve, y **solo hace eso**: sin antitrampas,
+sin conexiones a ninguna web, sin hilos ni revisiones periódicas.
+
+- `fuente/wolf_d3d9.c` — todo el dll (comentado al principio: qué hace y cómo).
+- `fuente/d3d9.def` — los nombres que exporta (las mismas 17 funciones que el `d3d9.dll` de Windows).
+- `compilar.py` — lo arma con **Zig 0.16.0** (el mismo que usa R2beat-2013). Es determinista: el mismo fuente da
+  el mismo archivo byte a byte; GitHub lo recompila en cada PR y comprueba que dé igual a `d3d9.dll`.
+- `d3d9.dll` — el compilado. `jugar.py` lo copia a la carpeta del juego antes de abrirlo (y aparta el del
+  servidor original, que queda como `d3d9.dll.veterano`).
+
+## Qué hace
+
+| Parte | Cómo | Estado |
+|---|---|---|
+| Ventana en vez de pantalla completa | En `CreateDevice` y `Reset` pone `Windowed=TRUE`; el juego sigue dibujando a su resolución (1024×768) | ✅ medido |
+| Escalado a 800×600 | Lo hace Direct3D al presentar (`Present` estira la imagen a la ventana): sin cadena propia ni shaders | ✅ medido |
+| Varias copias a la vez | Cada una crea su video sin pelear la pantalla | ✅ medido (2 copias) |
+| Marco, tamaño y lugar | Barra de título (mover, minimizar); el juego no puede agrandarla, ponerla encima de todo ni minimizarla | ✅ medido |
+| Sigue andando sin el foco | Ignora el "perdiste el foco" (`WM_ACTIVATEAPP`) | ⬜ ver jugando |
+| Ratón ("pantalla virtual") | Solo para el código del juego: cursor, rectángulos de su ventana y mensajes del ratón traducidos a 1024×768 desde 0,0 (10 funciones de user32 enganchadas en caliente) | ⬜ ver jugando |
+
+## Configuración
+
+`jugar.py` la pasa a cada copia en el entorno; si se abre el juego a mano, se lee `wolf_d3d9.ini` junto al dll:
+
+```ini
+[Ventana]
+Activo=1          ; 0 = pantalla completa como siempre
+Ancho=800         ; 0 = el tamaño que dibuja el juego (sin escalar)
+Alto=600
+X=-1              ; -1 = centrada
+Y=-1
+Marco=1           ; barra de título
+SiempreActivo=1   ; no se pausa al perder el foco
+```
+
+Variables equivalentes: `WT_VENTANA`, `WT_ANCHO`, `WT_ALTO`, `WT_X`, `WT_Y`, `WT_MARCO`, `WT_SIEMPRE_ACTIVO`.
+Lo que hace queda en `wolf_d3d9.log` (carpeta del juego).

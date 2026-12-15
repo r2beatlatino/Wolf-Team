@@ -9,12 +9,11 @@ Como funciona (medido el 14/12):
   - Una sola copia por PC: el juego crea el mutex "SoftnyxWolfTeam.gme". Apenas aparece, este programa lo
     cierra dentro del juego (DuplicateHandle con DUPLICATE_CLOSE_SOURCE), y se puede abrir otra cuenta.
   - El servidor local lo levanta servidor/launcher.py (pide permiso de administrador por WinDivert).
-  - El d3d9.dll del Veterano ("wvmira") NO hace falta en local: por defecto se aparta (d3d9.dll ->
-    d3d9.dll.veterano) antes de abrir el juego. Trae antitrampas que avisa a su web; lo que hace esta anotado en
-    documentacion/d3d9_del_veterano.md.
-  - Modo ventana 800x600 (opcional, apagado por defecto): el juego no lo tiene; lo da ese dll con
-    [Pantalla] SinBordes=1 en wvmira.ini. Con la casilla, el dll vuelve a su lugar y cada ventana se acomoda
-    en fila, con marco. Sin modo ventana, la segunda copia no puede crear su video (la primera ocupa la pantalla).
+  - El d3d9.dll del Veterano ("wvmira") NO se usa en local: se aparta (d3d9.dll -> d3d9.dll.veterano). Trae
+    antitrampas que avisa a su web; lo que hace esta anotado en documentacion/d3d9_del_veterano.md.
+  - MODO VENTANA con NUESTRO d3d9.dll (cliente/d3d9/): este programa lo copia a la carpeta del juego y le
+    pasa a cada copia su tamano y su lugar en fila (variables WT_*). Ventana con marco, imagen escalada por
+    Direct3D. Sin modo ventana, la segunda copia no puede crear su video (la primera ocupa la pantalla).
 Lo que cada uno configura (carpeta del juego, cuentas extra) se guarda en datos/jugar.json (no va al repo).
 """
 import ctypes as C
@@ -168,53 +167,31 @@ except (AttributeError, OSError):
     pass
 
 
-def dll_veterano(juego, usar):
-    """Pone (usar=True) o aparta (usar=False) el d3d9.dll del Veterano. Solo toca ese dll (lleva 'wvmira')."""
+DLL_NUESTRO = os.path.join(RAIZ, 'cliente', 'd3d9', 'd3d9.dll')
+
+
+def preparar_dll(juego):
+    """Aparta el d3d9.dll del Veterano (lleva 'wvmira') y pone el nuestro si falta o cambio. Devuelve un aviso o ''."""
     dll, aparte = os.path.join(juego, 'd3d9.dll'), os.path.join(juego, 'd3d9.dll.veterano')
     try:
-        if usar:
-            if os.path.exists(aparte) and not os.path.exists(dll):
-                os.replace(aparte, dll)
-            return os.path.exists(dll)
         if os.path.exists(dll):
             with open(dll, 'rb') as f:
-                es_del_veterano = b'wvmira' in f.read()
-            if es_del_veterano:
+                actual = f.read()
+            if b'wvmira' in actual:
                 os.replace(dll, aparte)                # si el lanzador del Veterano lo volvio a bajar, queda el nuevo
-        return True
-    except OSError:
-        return False
-
-
-def poner_sin_bordes(juego, activo):
-    """[Pantalla] SinBordes=1/0 en wvmira.ini del juego (guarda una copia del original en datos/)."""
-    ini = os.path.join(juego, 'wvmira.ini')
-    if not os.path.isfile(ini):
-        return False
-    copia = os.path.join(RAIZ, 'datos', 'wvmira.original.ini')
-    if not os.path.exists(copia):
-        try:
-            os.makedirs(os.path.dirname(copia), exist_ok=True)
-            with open(ini, 'rb') as a, open(copia, 'wb') as b:
-                b.write(a.read())
-        except OSError:
-            pass
-    with open(ini, encoding='latin-1') as f:
-        lineas = f.read().splitlines()
-    valor = f'SinBordes={1 if activo else 0}'
-    sec = next((i for i, l in enumerate(lineas) if l.strip().lower() == '[pantalla]'), None)
-    if sec is None:
-        lineas += ['', '[Pantalla]', valor]
-    else:
-        fin = next((i for i in range(sec + 1, len(lineas)) if lineas[i].strip().startswith('[')), len(lineas))
-        k = next((i for i in range(sec + 1, fin) if lineas[i].split('=')[0].strip().lower() == 'sinbordes'), None)
-        if k is None:
-            lineas.insert(sec + 1, valor)
+                actual = b''
         else:
-            lineas[k] = valor
-    with open(ini, 'w', encoding='latin-1', newline='\r\n') as f:
-        f.write('\n'.join(lineas) + '\n')
-    return True
+            actual = b''
+        if not os.path.isfile(DLL_NUESTRO):
+            return 'Falta cliente/d3d9/d3d9.dll (compilalo con cliente/d3d9/compilar.py): sin modo ventana.'
+        with open(DLL_NUESTRO, 'rb') as f:
+            nuestro = f.read()
+        if actual != nuestro:
+            with open(dll, 'wb') as f:
+                f.write(nuestro)
+        return ''
+    except OSError as e:
+        return f'No se pudo preparar el d3d9.dll ({e.strerror}; ¿un juego abierto con el dll viejo?).'
 
 
 def ventana_de(pid):
@@ -234,60 +211,20 @@ def ventana_de(pid):
 
 
 def lugar(n, ancho, alto):
-    """Posicion de la ventana numero n: en fila, y si no entran, en la fila de abajo."""
+    """Posicion de la ventana numero n (contando el marco): en fila, y si no entran, en la fila de abajo."""
+    w, h = ancho + 6, alto + 29
     pantalla = u32.GetSystemMetrics(0)
-    por_fila = max(1, (pantalla - 20) // (ancho + 20))
-    return 20 + (n % por_fila) * (ancho + 20), 40 + (n // por_fila) * (alto + 40)
+    por_fila = max(1, (pantalla - 20) // (w + 10))
+    return 10 + (n % por_fila) * (w + 10), 10 + (n // por_fila) * (h + 10)
 
 
-MARCO = 0x00C00000 | 0x00080000 | 0x00020000        # WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
-u32.GetWindowLongW.restype = C.c_long
-u32.SetWindowLongW.argtypes = [W.HWND, C.c_int, C.c_long]
-u32.AdjustWindowRectEx.argtypes = [C.POINTER(W.RECT), W.DWORD, W.BOOL, W.DWORD]
-
-
-def ajustar(h, n, ancho, alto, marco=True, mover=False):
-    """Area de juego de ancho x alto (con barra de titulo si marco=True). El d3d9.dll del Veterano deja la
-    ventana sin bordes y la agranda al cambiar de pantalla: esto la devuelve. Sin mover=True respeta donde
-    la dejaste."""
-    if not h or u32.IsIconic(h):
-        return
-    estilo = u32.GetWindowLongW(h, -16) & 0xffffffff
-    quiere = (estilo | MARCO) if marco else (estilo & ~MARCO)
-    if quiere != estilo:
-        u32.SetWindowLongW(h, -16, C.c_long(quiere if quiere < 2**31 else quiere - 2**32).value)
-    cli = W.RECT(); u32.GetClientRect(h, C.byref(cli))
-    r = W.RECT(); u32.GetWindowRect(h, C.byref(r))
-    if quiere == estilo and (cli.right, cli.bottom) == (ancho, alto) and not mover:
-        return
-    afuera = W.RECT(0, 0, ancho, alto)
-    u32.AdjustWindowRectEx(C.byref(afuera), quiere, False, u32.GetWindowLongW(h, -20) & 0xffffffff)
-    x, y = lugar(n, afuera.right - afuera.left, afuera.bottom - afuera.top) if mover or r.left < -1000 else (r.left, r.top)
-    w, hh = afuera.right - afuera.left, afuera.bottom - afuera.top
-    u32.SetWindowPos(h, None, x, y, w, hh, 0x0004 | 0x0020 | 0x0040)   # NOZORDER | FRAMECHANGED | SHOWWINDOW
-    cli = W.RECT(); u32.GetClientRect(h, C.byref(cli))         # el calculo de Windows puede errar el borde
-    if (cli.right, cli.bottom) != (ancho, alto) and cli.right > 0:
-        u32.SetWindowPos(h, None, x, y, w + ancho - cli.right, hh + alto - cli.bottom, 0x0004 | 0x0040)
-
-
-def acomodar(pid, n, ancho, alto, marco=True, segundos=60):
-    """Pone la ventana del juego en su lugar y tamano y la mantiene asi unos segundos (mientras carga)."""
-    fin = time.time() + segundos; primera = True
-    while time.time() < fin:
-        h = ventana_de(pid)
-        if h:
-            ajustar(h, n, ancho, alto, marco, mover=primera); primera = False
-        time.sleep(1)
-
-
-def vigilar_ventanas(cfg):
-    """Mientras la ventana del lanzador este abierta: cada copia del juego sigue con su marco y su tamano."""
-    while True:
-        if cfg.get('ventana', False):
-            ancho, alto = cfg.get('tamano', [800, 600])
-            for n, pid in enumerate(sorted(juegos_abiertos())):
-                ajustar(ventana_de(pid), n, ancho, alto, cfg.get('marco', True))
-        time.sleep(2)
+def entorno_ventana(cfg, n):
+    """Lo que lee nuestro d3d9.dll (WT_*) para la copia numero n."""
+    ancho, alto = cfg.get('tamano', [800, 600])
+    x, y = lugar(n, ancho, alto)
+    return {'WT_VENTANA': '1' if cfg.get('ventana', True) else '0', 'WT_ANCHO': str(ancho), 'WT_ALTO': str(alto),
+            'WT_X': str(x), 'WT_Y': str(y), 'WT_MARCO': '1' if cfg.get('marco', True) else '0',
+            'WT_SIEMPRE_ACTIVO': '1'}
 
 
 # ----------------------------------------------------------------- abrir el juego sin quedarse con el proceso
@@ -325,11 +262,15 @@ class Juego:
         return code.value == 259                          # STILL_ACTIVE
 
 
-def abrir_sin_quedarse(exe, args, carpeta):
+def abrir_sin_quedarse(exe, args, carpeta, entorno=None):
     linea = subprocess.list2cmdline([exe] + list(args))
     si = _STARTUPINFO(); si.cb = C.sizeof(si); pi = _PROCINFO()
-    if not k32.CreateProcessW(exe, C.create_unicode_buffer(linea), None, None, False, 0, None, carpeta,
-                              C.byref(si), C.byref(pi)):
+    bloque = None
+    if entorno:                                        # el entorno de este programa + lo de esta copia
+        todo = dict(os.environ); todo.update(entorno)
+        bloque = C.create_unicode_buffer(''.join(f'{k}={v}\0' for k, v in sorted(todo.items())) + '\0')
+    if not k32.CreateProcessW(exe, C.create_unicode_buffer(linea), None, None, False, 0x400 if bloque else 0,
+                              bloque, carpeta, C.byref(si), C.byref(pi)):   # 0x400 = CREATE_UNICODE_ENVIRONMENT
         return None
     k32.CloseHandle(C.c_void_p(pi.hThread))                 # se sueltan en el acto
     k32.CloseHandle(C.c_void_p(pi.hProcess))
@@ -348,16 +289,13 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     abiertos = juegos_abiertos()
     for pid in abiertos:                               # por si alguna copia se abrio por otro lado
         cerrar_mutex(pid)
-    en_ventana = cfg.get('ventana', False)
-    if not dll_veterano(juego, en_ventana):
-        aviso('No se pudo mover el d3d9.dll del Veterano (¿un juego abierto?).' if not en_ventana else
-              'El modo ventana necesita el d3d9.dll del Veterano y no esta: el juego abrira en pantalla completa.')
-        en_ventana = False
-    elif en_ventana and not poner_sin_bordes(juego, True):
-        aviso('No encontre wvmira.ini: el juego abrira en pantalla completa.')
+    problema = preparar_dll(juego)
+    if problema:
+        aviso(problema)
     numero = len(abiertos)
     extra = [str(a) for a in cfg.get('argumentos_extra', [])]
-    p = abrir_sin_quedarse(exe, [cuenta, CONTRASENA, str(cfg.get('canal', CANAL))] + extra, juego)
+    p = abrir_sin_quedarse(exe, [cuenta, CONTRASENA, str(cfg.get('canal', CANAL))] + extra, juego,
+                           entorno_ventana(cfg, numero))
     if p is None:
         aviso(f'No se pudo abrir el juego ({C.get_last_error()}).')
         return None
@@ -371,9 +309,6 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
                 return
             if cerrar_mutex(p.pid):
                 aviso(f'{cuenta}: abierto. Ya puedes abrir otra cuenta.')
-                if en_ventana:
-                    ancho, alto = cfg.get('tamano', [800, 600])
-                    acomodar(p.pid, numero, ancho, alto, cfg.get('marco', True), segundos=10 if esperar else 20)
                 return
         aviso(f'{cuenta}: abierto (no encontre el mutex; si no abre otra copia, espera a que cargue).')
     if esperar:
@@ -435,16 +370,15 @@ def ventana():
     ttk.Label(fila2, textvariable=carpeta, foreground='#666', wraplength=300).grid(row=0, column=1, sticky='w', padx=4)
     ttk.Button(fila2, text='Cambiar…', command=elegir).grid(row=0, column=2)
 
-    modo = tk.BooleanVar(value=cfg.get('ventana', False))
+    modo = tk.BooleanVar(value=cfg.get('ventana', True))
 
     def cambiar_modo():
         cfg['ventana'] = bool(modo.get()); guardar_config(cfg)
     ancho, alto = cfg.get('tamano', [800, 600])
-    ttk.Checkbutton(m, text=f'Modo ventana {ancho}×{alto} (usa el d3d9.dll del Veterano; para varias cuentas)', variable=modo,
+    ttk.Checkbutton(m, text=f'Modo ventana {ancho}×{alto} (para abrir varias cuentas)', variable=modo,
                     command=cambiar_modo).grid(row=5, column=0, sticky='w', pady=(10, 0))
 
     ttk.Label(m, textvariable=aviso_txt, foreground='#1a5fb4', wraplength=380).grid(row=6, column=0, sticky='w', pady=(12, 0))
-    threading.Thread(target=vigilar_ventanas, args=(cfg,), daemon=True).start()
 
     def tic():
         arriba = servidor_arriba()

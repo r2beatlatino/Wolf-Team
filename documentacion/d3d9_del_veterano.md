@@ -16,8 +16,8 @@ Estado: 🔧 mejora o arreglo de juego · 🎮 cambio de reglas o de equilibrio 
 ## Pantalla y video
 | Qué hace | Opción en wvmira.ini | Tipo | Estado |
 |---|---|---|---|
-| Convierte la pantalla completa en **ventana sin bordes** (no se pierde el video al minimizar; permite varias copias) | `[Pantalla] SinBordes` | 🔧 | ⬜ lo necesitamos para varias cuentas: rehacerlo en un dll propio |
-| **Escala** la imagen si la ventana mide distinto (filtro bicúbico), sin deformar | `[Pantalla] Escalado`, `Proporcion` | 🔧 | ⬜ |
+| Convierte la pantalla completa en **ventana sin bordes** (no se pierde el video al minimizar; permite varias copias) | `[Pantalla] SinBordes` | 🔧 | ✅ rehecho en [cliente/d3d9](../cliente/d3d9/LEEME.md), con marco |
+| **Escala** la imagen si la ventana mide distinto (filtro bicúbico), sin deformar | `[Pantalla] Escalado`, `Proporcion` | 🔧 | ✅ en el nuestro lo hace Direct3D al presentar (más liviano) |
 | Una sola resolución (la del monitor) en sala y partida; "pantalla virtual" para el ratón | `ResolucionUnica`, `PantallaVirtual` | 🔧 | ⬜ |
 | Hz máximo del monitor; un solo modo del monitor mientras el juego está abierto | `HzMaximo`, `ModoMonitor` | 🔧 | ⬜ |
 | Sigue dibujando sin el foco; no se minimiza solo; otras ventanas pueden ponerse delante | `DibujarSinFoco`, `SoltarEncima` | 🔧 | ⬜ |

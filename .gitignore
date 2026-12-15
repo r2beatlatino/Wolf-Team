@@ -36,6 +36,8 @@ servidor/launcher.db
 *.xfs
 *.exe
 *.dll
+# ★ la única excepción: NUESTRO dll (el fuente está en cliente/d3d9/fuente/; GitHub comprueba que salga de ahí)
+!cliente/d3d9/d3d9.dll
 *.sys
 *.dtx
 *.bin
