@@ -1002,6 +1002,18 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         """Miembros que JUEGAN (sin los observadores)."""
         return [o for o in rm.get('members', {}) if not es_obs(rm, o)]
 
+    def listos_de(rm):
+        """Los que entran al iniciar: el master y los que dieron Listo (sin observadores). Los demas se quedan
+        en la sala y pueden unirse despues con "Iniciar juego" (15/12: antes entraban todos)."""
+        return [o for o in jugando_de(rm) if o == rm.get('cid') or (rm.get('ready') or {}).get(o)]
+
+    def en_partida(rm):
+        """Los que estan en la partida en curso (los que arrancaron y los que entraron despues). El que se fue
+        (abandono) queda en 'part' para los resultados, pero ya no juega aunque vuelva a la sala (15/12: los
+        demas lo seguian viendo "en JUEGO")."""
+        part = rm.get('part') or {}
+        return [o for o in jugando_de(rm) if o in part and not part[o].get('abandono')]
+
     def hacer_observador(rm, c):
         """OBSERVADOR (16/06 con 02 en el byte 3): numero desde 0x10, equipo 0, posicion ff."""
         rm.setdefault('observadores', set()).add(c)
@@ -1065,7 +1077,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         rm['ganador'] = None
         rm['motivo'] = motivo
         if motivo == 'abandono':          # el equipo que queda en la sala gana
-            quedan = {rm['slots'][o][0] for o in rm.get('members', {}) if o in rm.get('slots', {})} & {1, 2}
+            quedan = {rm['slots'][o][0] for o in en_partida(rm) if o in rm.get('slots', {})} & {1, 2}
             if len(quedan) == 1:
                 rm['ganador'] = quedan.pop()
         b_ = rm.pop('bomba', None)
@@ -1178,7 +1190,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             rm['entre_rondas'] = False
             rm['ronda'] = rm.get('ronda', 1) + 1
             rm['banderas'] = {}
-            rm['vivos'] = set(jugando_de(rm))
+            rm['vivos'] = set(en_partida(rm))      # nueva ronda: solo los que estan en la partida
             rm['congelados'] = set()
             seg, _pts = room_time_points(rm.get('rc'))
             rm['fin_at'] = time.time() + seg + 5
@@ -1267,7 +1279,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         rm.get('idx', {}).pop(c, None); rm.get('ready', {}).pop(c, None)
         if rm.get('jugando') and rm['members']:
             # En partida: si un equipo quedo vacio, la partida termina (real: 16/27 al que queda)
-            equipos = {rm['slots'][o][0] for o in rm['members'] if o in rm.get('slots', {})} & {1, 2}
+            # (cuentan solo los que estan EN la partida: los que esperan en la sala no la sostienen)
+            equipos = {rm['slots'][o][0] for o in en_partida(rm) if o in rm.get('slots', {})} & {1, 2}
             if len(equipos) < 2:
                 terminar_partida(tit, rm, 'abandono')
         u = conns.get(c, {}).get('user')
@@ -1559,8 +1572,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         if rm.get('jugando') and not rm.get('terminada'):
                             # Partida EN CURSO: quienes estan jugando (16/17, como en JOIN2). Sin esto el que
                             # entraba a la sala los veia como "Listo"/"no listo" de la sala en espera (15/12).
-                            for oc in (rm.get('part') or {}):
-                                if oc != cid and oc in rm['members']:
+                            for oc in en_partida(rm):
+                                if oc != cid:
                                     push(0x00, 0x16, 0x17, _b16(asignar_idx(rm, oc), 3 if oc in rm.get('entrando', ()) else 4))
                         # A los que ya estaban: SOLO la ficha del que entra (como el real en
                         # MASTER/KICK). Reenviarles el 16/05 completo les rehacia la lista y, al
@@ -1701,7 +1714,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             continue
 
                     if op == (0x16, 0x18) and rm is not None and len(
-                            {asignar_slot(rm, o)[0] for o in jugando_de(rm)} & {1, 2}) < 2:
+                            {asignar_slot(rm, o)[0] for o in listos_de(rm)} & {1, 2}) < 2:
                         push(0x00, 0x16, 0x19, bytes([0xa3]).ljust(16, b'\x00'))   # sin rival: real GRABADOR 16:09:21
                         push(0x00, 0x16, 0x19, bytes([0xab]).ljust(16, b'\x00'))
                         emit({'t': time.time(), 'ev': 'iniciar_sin_rival', 'sala': tit})
@@ -1718,19 +1731,20 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         rm['congelados'] = set(); rm['entrando'] = set()
                         rm['ronda'] = 1; rm['rondas'] = rondas_para_ganar(rm.get('rc'))
                         rm['banderas'] = {}; rm['entre_rondas'] = False; rm.pop('ganador_ronda', None)
-                        rm['cambiado'] = False; rm['vivos'] = set(jugando_de(rm))
+                        rm['cambiado'] = False; rm['vivos'] = set(listos_de(rm))
                         b_ = rm.pop('bomba', None)
                         if b_ is not None:
                             b_.cancel()
                         rm['inicio'] = time.time(); rm.pop('resultados', None)
                         rm['part'] = {oc: {'nombre': rm['members'][oc] or f'jugador{oc}',
                                            'equipo': asignar_slot(rm, oc)[0], 'kills': 0, 'muertes': 0}
-                                      for oc in jugando_de(rm)}
+                                      for oc in listos_de(rm)}
                         h = rm.pop('reloj', None)
                         if h is not None:
                             h.cancel()
                         for oc in orden(rm):                   # a todos: "jugador X cargando"
-                            a_todos(rm, 0x16, 0x17, _b16(asignar_idx(rm, oc), 3))
+                            if oc in rm['part'] or es_obs(rm, oc):  # solo los que entran (y los observadores)
+                                a_todos(rm, 0x16, 0x17, _b16(asignar_idx(rm, oc), 3))
                         a_todos(rm, 0x16, 0x19, bytes(16))
                         aviso_estado(rm, True)                   # en la lista: "jugando" (16/2b)
                         emit({'t': time.time(), 'ev': 'partida_inicio', 'sala': tit,
@@ -1847,6 +1861,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             part = rm.setdefault('part', {})
                             part.setdefault(cid, {'nombre': rm['members'].get(cid) or f'jugador{cid}',
                                                   'equipo': asignar_slot(rm, cid)[0], 'kills': 0, 'muertes': 0})
+                            part[cid]['abandono'] = False          # se habia ido y vuelve a la partida
                             rm.setdefault('entrando', set()).add(cid)
                             rm.setdefault('vivos', set()).add(cid)
                             if rm.get('icehold'):

@@ -91,6 +91,7 @@ async def main():
     await B.send(poll); await B.rd()
     await B.send(msg(0x16, 0x06, bytes([1]) + bytes(15))); rb = await B.rd(); await A.rd()
     chk(get(rb, 0x16, 0x07)[:1] and get(rb, 0x16, 0x07)[0][7] < 0x10, 'entrar normal: numero de jugador comun')
+    await B.send(msg(0x16, 0x3c, bytes([1]) + bytes(15))); await B.rd(); await A.rd()   # Listo (sin Listo no entra)
     await A.send(msg(0x16, 0x18, b'')); ra = await A.rd()
     chk(0xa3 not in [x[0] for x in get(ra, 0x16, 0x19)] and bool(get(ra, 0x16, 0x17)), 'con un rival de verdad si empieza (16/17 y 16/19 con ceros)')
     for c in (A, B):

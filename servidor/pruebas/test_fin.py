@@ -32,6 +32,7 @@ async def main():
     await B.send(msg(0x12,0x00,UDP_B)); await B.rd(); await B.send(poll); await B.rd()
     await B.send(msg(0x16,0x06,bytes([1])+bytes(15))); await B.rd(); await A.rd()
     async def jugar():
+        await B.send(msg(0x16,0x3c,bytes([1])+bytes(15))); await B.rd(); await A.rd()   # B: Listo (sin Listo no entra)
         await A.send(msg(0x16,0x18,b'')); await A.rd(); await B.rd()
         await A.send(msg(0x16,0x22,b'')); ra=await A.rd(); await B.rd()
         await B.send(msg(0x16,0x22,b'')); rb=await B.rd(); await A.rd()
