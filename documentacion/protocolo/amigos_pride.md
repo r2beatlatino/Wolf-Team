@@ -412,6 +412,10 @@ contra estos bytes en `servidor/pruebas/test_amigos_pride.py` (75/75 OK).
 - 17/0e con `[u8 0]` = **rechazar** → 17/0f con `[00][00]` en lugar de `[01][00]`, al que decide y al solicitante. VERIFICADO.
 - Un SUB-MASTER puede ver (17/10) y aceptar/rechazar solicitudes ("puedes aceptar y rechazar solicitudes").
 
+- **Botones de administrar** (Aceptar, Rechazar, Ceder, Expulsar; medido en el cliente el 15/12): solo salen si el nombre
+  propio (13/35) es IGUAL al nombre del MASTER del pride (17/01, 17/07). `La` = cuenta, `Lu` = apodo. El 13/35 lleva el
+  nombre con su largo real, sin rellenar con espacios.
+
 **Opcodes nuevos**
 
 | Cliente | Servidor | Qué hace | Formato | Conf. |

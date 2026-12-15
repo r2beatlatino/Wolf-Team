@@ -314,6 +314,17 @@ def make_profile_body(plantilla, c):
     return bytes(b)
 
 
+def perfil_con_nombre(body, nombre):
+    """13/35 con el nombre en su largo real (VERIFICADO: PERFILES y AMIGO, apodos de 8 letras: [10]+16 bytes y lo demas
+    corrido, 128 B). Rellenarlo con espacios hasta las 9 letras de la grabacion hacia que el juego no se reconociera
+    como MASTER de su pride ("CuentaA01 " != "CuentaA01") y escondiera Aceptar, Rechazar, Ceder y Expulsar."""
+    u = nombre.encode('utf-16-le')[:60]
+    out = body[:1] + bytes([len(u)]) + u + body[2 + body[1]:]
+    if len(out) > 128 and not any(out[128:]):
+        out = out[:128]
+    return out.ljust(max(128, (len(out) + 15) // 16 * 16), b'\x00')
+
+
 # PERFIL DE OTRO JUGADOR (13/24 -> 13/25), captura GUION. Cuerpo = 00 [L][nombre UTF-16] + cola
 # fija; offsets RELATIVOS al fin del nombre (+6 exp, +10 exp2, +18 puntos, +22 dinero,
 # +27 nivel, +40 derrotas, +44 victorias, +52 muertes, +56 kills, +68 (?) ).

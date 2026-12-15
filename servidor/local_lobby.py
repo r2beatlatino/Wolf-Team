@@ -1333,6 +1333,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             body = bytes(bb)
                         except Exception as e:
                             emit({'t': time.time(), 'ev': 'perfil_monedas_ERROR', 'error': repr(e)})
+                    body = cuentas_db.perfil_con_nombre(body, _visible(user['name']))
             body = rewrite_pid(body, b2, b1, pid)
             writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
             if b2 == 0x16 and b1 == 0x01:          # y cuales de esas salas estan jugando (16/2b, como en vivo)

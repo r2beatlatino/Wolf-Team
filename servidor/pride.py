@@ -246,21 +246,30 @@ def cuerpo_info(con, p):
     """17/07 (VERIFICADO)."""
     n = len(_miembros(con, p['id']))
     dmin = ESPERA_DISOLUCION // 60 if p.get('disolver_en') else 0
-    core = (b'\0' + struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(p['lider']) + bytes([n & 0xff]) + La(p['marca'])
+    core = (b'\0' + struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(_nick(con, p['lider'])) + bytes([n & 0xff]) + La(p['marca'])
             + b'\0\0' + Lu(p['intro']) + bytes(4) + bytes([dmin]) + La((p.get('disol_fecha') or '') if dmin else ''))
     return _pad(core + bytes(68))
+
+def _nick(con, cuenta):
+    """El nombre que se ve (apodo si tiene). En los mensajes, La = cuenta y Lu = nombre visible: el juego compara el Lu
+    del MASTER con su propio nombre (13/35) para mostrar los botones de administrar."""
+    try:
+        r = con.execute('SELECT apodo FROM cuentas WHERE nombre=? COLLATE NOCASE', (cuenta,)).fetchone()
+    except sqlite3.OperationalError:                 # base sin esa tabla o columna
+        r = None
+    return (r[0] if r else None) or cuenta
 
 # [u32 a][u32 b] de los registros: DESCONOCIDO. Visto (0,1) en el MASTER y casi siempre (1,0) en el resto
 # (CuentaA01 tuvo (0,1) tambien como miembro/solicitante). Usamos MASTER (0,1), resto (1,0).
 def _solicitante(con, uid, fecha_sol):
     a, b = (1, 0)
-    return (La(uid) + Lu(uid) + bytes([_nivel(con, uid)]) + struct.pack('<IIII', _x(con, uid), 0, a, b)
+    return (La(uid) + Lu(_nick(con, uid)) + bytes([_nivel(con, uid)]) + struct.pack('<IIII', _x(con, uid), 0, a, b)
             + La(fecha_sol) + La(_ultima(con, uid)))
 
 def _miembro(con, m, lider):
     a, b = (0, 1) if _es(m['cuenta'], lider) else (1, 0)
     rango = RANGO_MASTER if _es(m['cuenta'], lider) else 0      # VERIFICADO: el SUB-MASTER sigue con 00 aqui
-    return (La(m['cuenta']) + Lu(m['cuenta']) + bytes([_nivel(con, m['cuenta'])])
+    return (La(m['cuenta']) + Lu(_nick(con, m['cuenta'])) + bytes([_nivel(con, m['cuenta'])])
             + struct.pack('<IIII', _x(con, m['cuenta']), 0, a, b) + bytes([rango]) + La(_ultima(con, m['cuenta'])))
 
 def _cola(con, p, quien):
@@ -347,7 +356,8 @@ def h_crear(ctx, body):                              # 17/00
         con.execute('INSERT INTO pride_miembros VALUES (?,?,?,?)', (pid, ctx.nombre, RANGO_MASTER, ahora))
         con.commit()
         resto = _gp(con, ctx.nombre)
-    out = (b'\0' + struct.pack('<I', pid) + Lu(nombre) + Lu(ctx.nombre) + b'\0' + Lu(lema) + b'\x01'
+        yo = _nick(con, ctx.nombre)
+    out = (b'\0' + struct.pack('<I', pid) + Lu(nombre) + Lu(yo) + b'\0' + Lu(lema) + b'\x01'
            + struct.pack('<I', max(0, resto) & 0xffffffff))
     ctx.push(0x17, 0x01, _pad(out))
     _ev(ctx, ev='crear', pride=nombre, id=pid)
@@ -370,9 +380,10 @@ def h_buscar(ctx, body):                             # 17/04 (sin distinguir may
     with _con(ctx) as con:
         rows = _q(con, "SELECT * FROM prides WHERE nombre LIKE ? ESCAPE '\\' ORDER BY id LIMIT 12",
                   ('%' + texto.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%',))
+        rows = [{**dict(p), 'lider_nick': _nick(con, p['lider'])} for p in rows]
     out = b'\0' + bytes(4) + bytes([len(rows)])
     for p in rows:
-        out += struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(p['lider']) + Lu(p['intro'])
+        out += struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(p['lider_nick']) + Lu(p['intro'])
     ctx.push(0x17, 0x05, _pad(out))
 
 def h_solicitar(ctx, body):                          # 17/0a
@@ -442,9 +453,10 @@ def h_info_miembros(ctx, body):                      # 17/34
             ctx.push(0x17, 0x35, bytes(16)); return
         ms = _miembros(con, p['id'])
         nivel = _nivel(con, ctx.nombre)
+        lider, nicks = _nick(con, p['lider']), [_nick(con, m['cuenta']) for m in ms]
     b = (b'\0' + struct.pack('<I', p['id']) + bytes([nivel]) + struct.pack('<I', p['id']) + Lu(p['nombre'])
-         + Lu(p['lider']) + bytes([len(ms)]) + La(p['marca']) + b'\0\0' + Lu(p['intro']) + bytes(75))
-    b += bytes([len(ms)]) + b''.join(La(m['cuenta']) + Lu(m['cuenta']) for m in ms)
+         + Lu(lider) + bytes([len(ms)]) + La(p['marca']) + b'\0\0' + Lu(p['intro']) + bytes(75))
+    b += bytes([len(ms)]) + b''.join(La(m['cuenta']) + Lu(n) for m, n in zip(ms, nicks))
     ctx.push(0x17, 0x35, _pad(b))
 
 def h_ceder(ctx, body):                              # 17/20 [La nuevo MASTER] -> 17/21 (VERIFICADO GUION2)
@@ -459,7 +471,8 @@ def h_ceder(ctx, body):                              # 17/20 [La nuevo MASTER] -
         con.execute('UPDATE pride_miembros SET rango=? WHERE cuenta=? COLLATE NOCASE', (RANGO_MASTER, uid))
         con.execute('UPDATE prides SET lider=? WHERE id=?', (uid, p['id']))
         con.commit()
-    ctx.push(0x17, 0x21, _pad(b'\0' + Lu(uid) + struct.pack('<I', p['id']) + b'\x01'))
+        nick = _nick(con, uid)
+    ctx.push(0x17, 0x21, _pad(b'\0' + Lu(nick) + struct.pack('<I', p['id']) + b'\x01'))
     _ev(ctx, ev='ceder_master', id=p['id'], a=uid)
 
 def h_expulsar(ctx, body):                           # 17/22 [La id] -> 17/23 (VERIFICADO GUION2)
@@ -480,7 +493,8 @@ def h_expulsar(ctx, body):                           # 17/22 [La id] -> 17/23 (V
         else:                                        # SUPUESTO: solo el MASTER expulsa
             _aviso(ctx, 'Solo el MASTER puede expulsar miembros.')
             ctx.push(0x17, 0x23, _pad(b'\x01')); return
-    ctx.push(0x17, 0x23, _pad(b'\0' + La(uid) + Lu(uid) + b'\0' + struct.pack('<I', p['id']) + b'\x01' + Lu(p['nombre'])))
+        nick = _nick(con, uid)
+    ctx.push(0x17, 0x23, _pad(b'\0' + La(uid) + Lu(nick) + b'\0' + struct.pack('<I', p['id']) + b'\x01' + Lu(p['nombre'])))
     _ev(ctx, ev='expulsar', id=p['id'], cuenta=uid)
 
 def h_submaster(ctx, body):                          # 1a/30 [u8 1 dar / 0 quitar][La id] (VERIFICADO GUION2)
@@ -532,7 +546,10 @@ def comando(ctx, texto):
     if len(partes) != 2 or not 1 <= len(partes[1].encode('latin1', 'ignore')) <= 51:
         _aviso(ctx, 'Pride: !submaster CUENTA (nombrar) o !quitarsub CUENTA (quitar).')
     else:
-        uid = partes[1].encode('latin1', 'ignore')
+        with _con(ctx) as con:                       # se puede escribir la cuenta o el apodo
+            m = next((m for m in _miembros(con, (_pride_de(con, ctx.nombre) or {'id': 0})['id'])
+                      if partes[1].lower() in (m['cuenta'].lower(), _nick(con, m['cuenta']).lower())), None)
+        uid = (m['cuenta'] if m else partes[1]).encode('latin1', 'ignore')
         h_submaster(ctx, bytes([1 if cmd == 'submaster' else 0, len(uid)]) + uid)
     return True
 
