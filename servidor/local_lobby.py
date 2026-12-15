@@ -667,7 +667,7 @@ def room_cfg_bytes(rc, cantidad):
     return (rc['pw'] + r[0:6] + b'\x05' + bytes(5) + rc['tiempo'] + r[9:16] + bytes(4)
             + bytes([cantidad & 0xff]) + bytes(5))
 
-def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None):
+def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None, jugando=False):
     """GENERA el estado de una sala (b2=16 b1=05) con los jugadores REALES, en orden de
     numero de jugador. Cabecera: `00 [estado 01=esperando] [nro del MASTER] [nro de SALA] 00`.
     `names`: lista de 'nombre' | ('nombre', pid) | ('nombre', pid, equipo, pos)."""
@@ -681,7 +681,9 @@ def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None
                                         # que entraba no se encontraba a si mismo.
     # byte[1] = ESTADO de la sala: 01 = esperando (MASTER/KICK), 02 = en partida (la sala de
     # JOIN2 estaba jugando: el que entra veia "Iniciar juego" en vez de "Listo").
-    body = bytes([0, 1, master_idx & 0xff, room_no & 0xff, 0]) + bytes([len(title)]) + title + bytes(cfg)
+    # (15/12) Con la partida EMPEZADA va 02, como en JOIN2: el que entra tarde ve "Iniciar juego" y se une
+    # (16/1c). Con 01 le salia "Listo" y no podia entrar a la partida.
+    body = bytes([0, 2 if jugando else 1, master_idx & 0xff, room_no & 0xff, 0]) + bytes([len(title)]) + title + bytes(cfg)
     # stats[68] = numero del SIGUIENTE jugador de la lista; el ultimo lleva 0x42 (fin).
     # (real: 1,2,3...,7 y 0x42 al final). Con 02 fijo, el que entraba se creia 'jugador 2':
     # pedia cambio de equipo como 02, se perdia a si mismo y el boton Listo quedaba bloqueado.
@@ -985,7 +987,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         m = rm.get('cid')
         midx = rm.get('idx', {}).get(m, 0)
         return make_room_state_body(tit, jugadores(rm), master_idx=midx, room_no=rm.get('no', 1),
-                                    room_cfg=rm.get('rc'))   # mapa/modo REALES elegidos por el master
+                                    room_cfg=rm.get('rc'),   # mapa/modo REALES elegidos por el master
+                                    jugando=bool(rm.get('jugando') and not rm.get('terminada')))
 
     def info_de(rm, c):   # 16/07 (ficha) del jugador c con SU numero, slot e ID
         team, pos = asignar_slot(rm, c)
