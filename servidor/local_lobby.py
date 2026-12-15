@@ -1556,6 +1556,12 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         for oc in orden(rm):                     # y como estan los demas (Listo)
                             if oc != cid and rm.get('ready', {}).get(oc):
                                 push(0x00, 0x16, 0x3d, _b16(asignar_idx(rm, oc), 1))
+                        if rm.get('jugando') and not rm.get('terminada'):
+                            # Partida EN CURSO: quienes estan jugando (16/17, como en JOIN2). Sin esto el que
+                            # entraba a la sala los veia como "Listo"/"no listo" de la sala en espera (15/12).
+                            for oc in (rm.get('part') or {}):
+                                if oc != cid and oc in rm['members']:
+                                    push(0x00, 0x16, 0x17, _b16(asignar_idx(rm, oc), 3 if oc in rm.get('entrando', ()) else 4))
                         # A los que ya estaban: SOLO la ficha del que entra (como el real en
                         # MASTER/KICK). Reenviarles el 16/05 completo les rehacia la lista y, al
                         # cambiar B de equipo, A dejaba de verlo.
@@ -1732,6 +1738,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         continue
 
                     if op == (0x16, 0x22) and rm is not None:  # MAPA CARGADO
+                        # El que entra con la partida empezada queda "cargando" (3) solo en ICE HOLD, donde llega
+                        # congelado hasta que lo revivan (real 15:05:37). En los demas modos juega ya (4): con 3
+                        # quedaba sin aparecer bien y sin armas (Deathmatch, 15/12).
+                        if cid in rm.get('entrando', ()) and not rm.get('icehold'):
+                            rm['entrando'].discard(cid)
                         a_todos(rm, 0x16, 0x17, _b16(asignar_idx(rm, cid), 3 if (cid in rm.get('entrando', ()) or es_obs(rm, cid)) else 4))
                         # RELOJ: arranca con el primero que carga (real: fin = 1a carga + tiempo + 5 s)
                         ahora = time.time()
