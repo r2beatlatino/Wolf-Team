@@ -54,6 +54,11 @@ vez** (cierra el mutex `SoftnyxWolfTeam.gme` que deja una sola copia). También 
 La casilla **Modo ventana 800×600** (activa por defecto) pone cada juego en una ventana de 800×600, en fila. El
 juego no tiene esa opción: la da el `d3d9.dll` del Veterano (wvmira) con `[Pantalla] SinBordes=1` en `wvmira.ini`,
 y escala la imagen. Sin ella, la segunda copia falla al crear su video porque la primera ocupa la pantalla.
+Cada ventana lleva barra de título (mover, minimizar) y su área de juego queda en 800×600 exactos.
+
+**Sin la web del servidor original:** `servidor/firewall_local.ps1 activar` crea una regla de firewall que no deja a
+`Wolfteam.bin` llegar a los puertos web (80/443) del servidor original, donde el `d3d9.dll` del Veterano manda los
+latidos y avisos de su antitrampas. Los puertos del juego no se tocan. Para jugar **online**: `desactivar`.
 
 Requiere **Python 3.10 o más nuevo** y permisos de administrador para el lanzador y el grabador, que usan
 **WinDivert 2.2.2** (se baja de su página oficial y va en `servidor/tools/WinDivert-2.2.2-A/x64/`).

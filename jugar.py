@@ -220,32 +220,100 @@ def lugar(n, ancho, alto):
     return 20 + (n % por_fila) * (ancho + 20), 40 + (n // por_fila) * (alto + 40)
 
 
-def acomodar(pid, n, ancho, alto, segundos=60):
-    """Pone la ventana del juego en ancho x alto y la mantiene asi (el juego la agranda al cambiar de pantalla)."""
-    x, y = lugar(n, ancho, alto)
-    fin = time.time() + segundos
+MARCO = 0x00C00000 | 0x00080000 | 0x00020000        # WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+u32.GetWindowLongW.restype = C.c_long
+u32.SetWindowLongW.argtypes = [W.HWND, C.c_int, C.c_long]
+u32.AdjustWindowRectEx.argtypes = [C.POINTER(W.RECT), W.DWORD, W.BOOL, W.DWORD]
+
+
+def ajustar(h, n, ancho, alto, marco=True, mover=False):
+    """Area de juego de ancho x alto (con barra de titulo si marco=True). El d3d9.dll del Veterano deja la
+    ventana sin bordes y la agranda al cambiar de pantalla: esto la devuelve. Sin mover=True respeta donde
+    la dejaste."""
+    if not h or u32.IsIconic(h):
+        return
+    estilo = u32.GetWindowLongW(h, -16) & 0xffffffff
+    quiere = (estilo | MARCO) if marco else (estilo & ~MARCO)
+    if quiere != estilo:
+        u32.SetWindowLongW(h, -16, C.c_long(quiere if quiere < 2**31 else quiere - 2**32).value)
+    cli = W.RECT(); u32.GetClientRect(h, C.byref(cli))
+    r = W.RECT(); u32.GetWindowRect(h, C.byref(r))
+    if quiere == estilo and (cli.right, cli.bottom) == (ancho, alto) and not mover:
+        return
+    afuera = W.RECT(0, 0, ancho, alto)
+    u32.AdjustWindowRectEx(C.byref(afuera), quiere, False, u32.GetWindowLongW(h, -20) & 0xffffffff)
+    x, y = lugar(n, afuera.right - afuera.left, afuera.bottom - afuera.top) if mover or r.left < -1000 else (r.left, r.top)
+    w, hh = afuera.right - afuera.left, afuera.bottom - afuera.top
+    u32.SetWindowPos(h, None, x, y, w, hh, 0x0004 | 0x0020 | 0x0040)   # NOZORDER | FRAMECHANGED | SHOWWINDOW
+    cli = W.RECT(); u32.GetClientRect(h, C.byref(cli))         # el calculo de Windows puede errar el borde
+    if (cli.right, cli.bottom) != (ancho, alto) and cli.right > 0:
+        u32.SetWindowPos(h, None, x, y, w + ancho - cli.right, hh + alto - cli.bottom, 0x0004 | 0x0040)
+
+
+def acomodar(pid, n, ancho, alto, marco=True, segundos=60):
+    """Pone la ventana del juego en su lugar y tamano y la mantiene asi unos segundos (mientras carga)."""
+    fin = time.time() + segundos; primera = True
     while time.time() < fin:
         h = ventana_de(pid)
-        if h and not u32.IsIconic(h):
-            r = W.RECT(); u32.GetWindowRect(h, C.byref(r))
-            if (r.right - r.left, r.bottom - r.top) != (ancho, alto):
-                u32.SetWindowPos(h, None, x, y, ancho, alto, 0x0004 | 0x0040)   # NOZORDER | SHOWWINDOW
+        if h:
+            ajustar(h, n, ancho, alto, marco, mover=primera); primera = False
         time.sleep(1)
 
 
 def vigilar_ventanas(cfg):
-    """Mientras la ventana del lanzador este abierta: cada copia del juego sigue en su tamano."""
+    """Mientras la ventana del lanzador este abierta: cada copia del juego sigue con su marco y su tamano."""
     while True:
         if cfg.get('ventana', True):
             ancho, alto = cfg.get('tamano', [800, 600])
             for n, pid in enumerate(sorted(juegos_abiertos())):
-                h = ventana_de(pid)
-                if h and not u32.IsIconic(h):
-                    r = W.RECT(); u32.GetWindowRect(h, C.byref(r))
-                    if (r.right - r.left, r.bottom - r.top) != (ancho, alto):
-                        x, y = lugar(n, ancho, alto)
-                        u32.SetWindowPos(h, None, x, y, ancho, alto, 0x0004 | 0x0040)
+                ajustar(ventana_de(pid), n, ancho, alto, cfg.get('marco', True))
         time.sleep(2)
+
+
+# ----------------------------------------------------------------- abrir el juego sin quedarse con el proceso
+class _STARTUPINFO(C.Structure):
+    _fields_ = [('cb', W.DWORD), ('lpReserved', W.LPWSTR), ('lpDesktop', W.LPWSTR), ('lpTitle', W.LPWSTR),
+                ('dwX', W.DWORD), ('dwY', W.DWORD), ('dwXSize', W.DWORD), ('dwYSize', W.DWORD),
+                ('dwXCountChars', W.DWORD), ('dwYCountChars', W.DWORD), ('dwFillAttribute', W.DWORD),
+                ('dwFlags', W.DWORD), ('wShowWindow', W.WORD), ('cbReserved2', W.WORD), ('lpReserved2', C.c_void_p),
+                ('hStdInput', W.HANDLE), ('hStdOutput', W.HANDLE), ('hStdError', W.HANDLE)]
+
+
+class _PROCINFO(C.Structure):
+    _fields_ = [('hProcess', W.HANDLE), ('hThread', W.HANDLE), ('dwProcessId', W.DWORD), ('dwThreadId', W.DWORD)]
+
+
+k32.CreateProcessW.argtypes = [W.LPCWSTR, W.LPWSTR, C.c_void_p, C.c_void_p, W.BOOL, W.DWORD, C.c_void_p, W.LPCWSTR,
+                               C.POINTER(_STARTUPINFO), C.POINTER(_PROCINFO)]
+
+
+class Juego:
+    """Solo el numero del proceso: este programa NO se queda con ningun acceso al juego. (El antitrampas del
+    d3d9.dll del Veterano avisa a su web si un programa tiene el juego abierto con permiso de escritura, y eso
+    es lo que deja subprocess.Popen: acceso completo 0x1fffff. Medido el 14/12 en wvmira_log.txt.)"""
+
+    def __init__(self, pid):
+        self.pid = pid
+
+    def vivo(self):
+        h = k32.OpenProcess(0x1000, False, self.pid)     # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = W.DWORD()
+        k32.GetExitCodeProcess(C.c_void_p(h), C.byref(code))
+        k32.CloseHandle(h)
+        return code.value == 259                          # STILL_ACTIVE
+
+
+def abrir_sin_quedarse(exe, args, carpeta):
+    linea = subprocess.list2cmdline([exe] + list(args))
+    si = _STARTUPINFO(); si.cb = C.sizeof(si); pi = _PROCINFO()
+    if not k32.CreateProcessW(exe, C.create_unicode_buffer(linea), None, None, False, 0, None, carpeta,
+                              C.byref(si), C.byref(pi)):
+        return None
+    k32.CloseHandle(C.c_void_p(pi.hThread))                 # se sueltan en el acto
+    k32.CloseHandle(C.c_void_p(pi.hProcess))
+    return Juego(pi.dwProcessId)
 
 
 # ----------------------------------------------------------------- abrir una cuenta
@@ -265,20 +333,23 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
         aviso('No encontre wvmira.ini: el juego abrira en pantalla completa.')
     numero = len(abiertos)
     extra = [str(a) for a in cfg.get('argumentos_extra', [])]
-    p = subprocess.Popen([exe, cuenta, CONTRASENA, str(cfg.get('canal', CANAL))] + extra, cwd=juego)
+    p = abrir_sin_quedarse(exe, [cuenta, CONTRASENA, str(cfg.get('canal', CANAL))] + extra, juego)
+    if p is None:
+        aviso(f'No se pudo abrir el juego ({C.get_last_error()}).')
+        return None
     aviso(f'Abriendo {cuenta}…')
 
     def vigilar():
         for _ in range(120):                           # hasta 60 s
             time.sleep(0.5)
-            if p.poll() is not None:
-                aviso(f'{cuenta}: el juego se cerro (codigo {p.returncode}).')
+            if not p.vivo():
+                aviso(f'{cuenta}: el juego se cerro.')
                 return
             if cerrar_mutex(p.pid):
                 aviso(f'{cuenta}: abierto. Ya puedes abrir otra cuenta.')
                 if en_ventana:
                     ancho, alto = cfg.get('tamano', [800, 600])
-                    acomodar(p.pid, numero, ancho, alto, segundos=8 if esperar else 20)
+                    acomodar(p.pid, numero, ancho, alto, cfg.get('marco', True), segundos=10 if esperar else 20)
                 return
         aviso(f'{cuenta}: abierto (no encontre el mutex; si no abre otra copia, espera a que cargue).')
     if esperar:
