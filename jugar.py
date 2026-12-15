@@ -219,12 +219,19 @@ def ventana_de(pid):
     return res[0] if res else None
 
 
+TAMANOS = [(800, 600), (640, 480)]      # 800x600: 2 en fila; 640x480: 4 (2x2) en una pantalla de 1920x1080
+
+
 def lugar(n, ancho, alto):
     """Posicion de la ventana numero n (contando el marco): en fila, y si no entran, en la fila de abajo."""
     w, h = ancho + 6, alto + 29
-    pantalla = u32.GetSystemMetrics(0)
+    pantalla, alto_pantalla = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
     por_fila = max(1, (pantalla - 20) // (w + 10))
-    return 10 + (n % por_fila) * (w + 10), 10 + (n // por_fila) * (h + 10)
+    fila = n // por_fila
+    y = 10 + fila * (h + 10)
+    if y + h > alto_pantalla - 40:                     # no entra la fila: se encima, dejando ver las barras de titulo
+        y = min(10 + fila * 40, max(10, alto_pantalla - 40 - h))
+    return 10 + (n % por_fila) * (w + 10) + (fila * 20 if y < 10 + fila * (h + 10) else 0), y
 
 
 def entorno_ventana(cfg, n):
@@ -383,9 +390,16 @@ def ventana():
 
     def cambiar_modo():
         cfg['ventana'] = bool(modo.get()); guardar_config(cfg)
-    ancho, alto = cfg.get('tamano', [800, 600])
-    ttk.Checkbutton(m, text=f'Modo ventana {ancho}×{alto} (para abrir varias cuentas)', variable=modo,
-                    command=cambiar_modo).grid(row=5, column=0, sticky='w', pady=(10, 0))
+    fila3 = ttk.Frame(m); fila3.grid(row=5, column=0, sticky='w', pady=(10, 0))
+    ttk.Checkbutton(fila3, text='Modo ventana (para abrir varias cuentas):', variable=modo,
+                    command=cambiar_modo).grid(row=0, column=0, sticky='w')
+    tam = tk.StringVar(value='{}×{}'.format(*cfg.get('tamano', [800, 600])))
+
+    def cambiar_tamano(_=None):
+        cfg['tamano'] = [int(v) for v in tam.get().split('×')]; guardar_config(cfg)
+    caja = ttk.Combobox(fila3, textvariable=tam, values=[f'{a}×{b}' for a, b in TAMANOS], width=9, state='readonly')
+    caja.grid(row=0, column=1, padx=(6, 0)); caja.bind('<<ComboboxSelected>>', cambiar_tamano)
+    ttk.Label(fila3, text='(640×480: caben 4)', foreground='#666').grid(row=0, column=2, padx=(6, 0))
 
     ttk.Label(m, textvariable=aviso_txt, foreground='#1a5fb4', wraplength=380).grid(row=6, column=0, sticky='w', pady=(12, 0))
 
@@ -404,6 +418,8 @@ def main():
     if not nombres:
         return ventana()
     cfg = leer_config()
+    if 'tamano' not in cfg and len(nombres) + len(juegos_abiertos()) > 2:
+        cfg['tamano'] = [640, 480]                     # con mas de 2 cuentas: 4 en cuadricula sin encimarse
     if not servidor_arriba():
         print('El servidor local esta apagado: levantalo con "python jugar.py" (boton) o servidor/launcher.py --no-game.')
     for n in nombres:
