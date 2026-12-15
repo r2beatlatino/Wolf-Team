@@ -189,7 +189,13 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
             opcode, message = await receive(reader)
             if opcode != 0x1010: raise ValueError('Unexpected request')
             identity, ciphertext = open_envelope(message, challenge)
-            body = decode_body(ciphertext, derive_key(identity, b'', challenge))
+            body = None
+            for clave in (b'', b'local'):              # sin contrasena (grabado) o la que pasa jugar.py
+                try:
+                    body = decode_body(ciphertext, derive_key(identity, clave, challenge)); break
+                except ValueError:
+                    pass
+            if body is None: raise ValueError('Body validation failed')
             if len(body) != 132 or struct.unpack_from('<I', body)[0] != 27 or body[4:24].split(b'\0', 1)[0] != b'': raise ValueError('Unsupported internal access body')
             # This proves protocol envelope validity only, NOT account authentication.
             me = identity.decode('latin1', 'ignore'); identity = b''; body = b''
@@ -204,8 +210,9 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
                 opcode, message = await receive(reader, timeout=3600)
                 manejar(me, opcode, message[4:], writer, session)
                 await writer.drain()
-        except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, OSError):
-            log(session, 'connection_closed')
+        except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, OSError) as e:
+            # el motivo (sin datos de la cuenta): antes no se anotaba y no se veia por que fallaba el login
+            log(session, 'connection_closed', motivo=type(e).__name__, detalle=str(e)[:120], cuenta=me)
         finally:
             if me and CONEXIONES.get(me.lower(), {}).get('writer') is writer:
                 del CONEXIONES[me.lower()]
