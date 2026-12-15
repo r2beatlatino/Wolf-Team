@@ -18,4 +18,8 @@ check('entran en 1920x1080', all(x + 646 <= 1920 and y + 509 <= 1080 for x, y in
 check('no se enciman', all(abs(a[0] - b[0]) >= 646 or abs(a[1] - b[1]) >= 509 for a in pos for b in pos if a != b))
 pids.remove(102)
 check('si se cierra una, la nueva va a su hueco', jugar.lugar(jugar.hueco_libre(cfg, pids), 640, 480) == pos[1])
+jugar._RESERVADOS.clear()                              # el usuario movio las dos de la derecha (15/12)
+for pid, xy in zip((101, 102, 104), ((10, 10), (1230, 4), (1224, 526))):
+    jugar._RESERVADOS[pid] = (*xy, time.time())
+check('con ventanas movidas, va donde no tapa a ninguna', jugar.hueco_libre(cfg, [101, 102, 104]) == 2)
 print('RESULTADO:', 'OK - ventanas' if all(res) else 'revisar', f'({sum(res)}/{len(res)})')

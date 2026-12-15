@@ -259,6 +259,12 @@ def hueco_libre(cfg, abiertos):
         if h and u32.GetWindowRect(h, C.byref(r)):
             ocupados.add((r.left, r.top))
     cerca = lambda x, y: any(abs(x - a) < 60 and abs(y - b) < 60 for a, b in ocupados)   # aunque la hayan movido un poco
+    # primero, un lugar de los 4 que no tape a ninguna (aunque las hayan movido); si no hay, el primero sin ventana
+    tapa = lambda x, y: any(abs(x - a) < ancho + 6 - 60 and abs(y - b) < alto + 29 - 60 for a, b in ocupados)
+    for n in range(4):
+        x, y = lugar(n, ancho, alto)
+        if x + ancho <= u32.GetSystemMetrics(0) and y + alto <= u32.GetSystemMetrics(1) and not tapa(x, y):
+            return n
     n = 0
     while cerca(*lugar(n, ancho, alto)):
         n += 1
