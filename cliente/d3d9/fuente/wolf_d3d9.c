@@ -329,6 +329,60 @@ static int enganchar_stub(HMODULE mod, const char *nombre, void *nuestra, void *
     return 1;
 }
 
+/* ------------------------------------------------------------------ la mira (DirectInput)
+ * Medido 15/12 con 4 ventanas: cuando el juego prepara el raton con su ventana DETRAS, Acquire da "otra ventana lo
+ * tiene" y el juego sale sin leer el estado inicial; cada eje queda en 2147483648 (el "sin minimo" de DirectInput) y
+ * al volver el foco ese numero se suma a la mira: miraba al piso o giraba sola. En ese caso se le dice que si y se
+ * le da un estado en cero. Los movimientos (GetDeviceData) no se tocan: sin el foco siguen sin llegar. */
+#define SIN_EL_FOCO ((HRESULT)0x80070005L)              /* DIERR_OTHERAPPHASPRIO */
+typedef HRESULT(WINAPI *TOMAR)(void *);
+typedef HRESULT(WINAPI *ESTADO)(void *, DWORD, void *);
+static TOMAR r_tomar[2];                                /* 0 = version A, 1 = version W */
+static ESTADO r_estado[2];
+static HRESULT tomar(int v, void *d)
+{
+    HRESULT hr = r_tomar[v](d);
+    return hr == SIN_EL_FOCO ? S_OK : hr;
+}
+static HRESULT estado(int v, void *d, DWORD n, void *p)
+{
+    HRESULT hr = r_estado[v](d, n, p);
+    if (FAILED(hr) && p && r_tomar[v](d) == SIN_EL_FOCO) { memset(p, 0, n); return S_OK; }
+    return hr;
+}
+static HRESULT WINAPI m_tomarA(void *d) { return tomar(0, d); }
+static HRESULT WINAPI m_tomarW(void *d) { return tomar(1, d); }
+static HRESULT WINAPI m_estadoA(void *d, DWORD n, void *p) { return estado(0, d, n, p); }
+static HRESULT WINAPI m_estadoW(void *d, DWORD n, void *p) { return estado(1, d, n, p); }
+
+static void cambiar_vtable(void **vt, int i, void *nuevo, void **viejo);
+
+static void enganchar_mira(void)
+{
+    static const GUID iid[2] = {{0xBF798030, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}},
+                                {0xBF798031, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}}};
+    static const GUID raton = {0x6F1D2B60, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+    static void *const nuevas[2][2] = {{(void *)m_tomarA, (void *)m_estadoA}, {(void *)m_tomarW, (void *)m_estadoW}};
+    typedef HRESULT(WINAPI * CREARDI)(HINSTANCE, DWORD, const GUID *, void **, void *);
+    typedef HRESULT(WINAPI * CREARAP)(void *, const GUID *, void **, void *);
+    typedef ULONG(WINAPI * SOLTAR)(void *);
+    HMODULE m = LoadLibraryW(L"dinput8.dll");
+    CREARDI crear = m ? (CREARDI)(void *)GetProcAddress(m, "DirectInput8Create") : NULL;
+    int v, n = 0;
+    for (v = 0; v < 2 && crear; v++) {
+        void *di = NULL, *ap = NULL;
+        if (FAILED(crear(g_yo, 0x0800, &iid[v], &di, NULL)) || !di) continue;
+        if (SUCCEEDED(((CREARAP)(*(void ***)di)[3])(di, &raton, &ap, NULL)) && ap) {
+            cambiar_vtable(*(void ***)ap, 7, nuevas[v][0], (void **)&r_tomar[v]);     /* Acquire */
+            cambiar_vtable(*(void ***)ap, 9, nuevas[v][1], (void **)&r_estado[v]);    /* GetDeviceState */
+            if (r_tomar[v] && r_estado[v]) n++;
+            ((SOLTAR)(*(void ***)ap)[2])(ap);
+        }
+        ((SOLTAR)(*(void ***)di)[2])(di);
+    }
+    apuntar("mira: %d de 2 versiones de DirectInput enganchadas", n);
+}
+
 static void enganchar_todo(void)
 {
     static int hecho;
@@ -355,6 +409,7 @@ static void enganchar_todo(void)
     if (!r_GetClientRect) r_GetClientRect = GetClientRect;
     if (!r_ShowWindow) r_ShowWindow = ShowWindow;
     apuntar("raton y ventana: %d de 9 funciones enganchadas", n);
+    enganchar_mira();
 }
 
 /* ------------------------------------------------------------------ la ventana */
