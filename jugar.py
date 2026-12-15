@@ -240,11 +240,20 @@ def lugar(n, ancho, alto):
     return 10 + (n % por_fila) * (w + 10) + (fila * 20 if y < 10 + fila * (h + 10) else 0), y
 
 
+_RESERVADOS = {}                        # pid -> (x, y, hora): el lugar que se le dio a cada copia que abrio este programa
+
+
 def hueco_libre(cfg, abiertos):
     """El primer lugar de la cuadricula sin ventana (si se cerro una del medio, la nueva va ahi)."""
     ancho, alto = cfg.get('tamano', [800, 600])
     ocupados = set()
     for pid in abiertos:
+        # recien abierta: su ventana tarda unos segundos en existir y en ir a su lugar. Sin esto, varias cuentas
+        # abiertas seguidas iban todas al primer lugar, una sobre otra (paso el 15/12).
+        x, y, hora = _RESERVADOS.get(pid, (0, 0, None))
+        if hora is not None and time.time() - hora < 60:
+            ocupados.add((x, y))
+            continue
         h = ventana_de(pid)
         r = W.RECT()
         if h and u32.GetWindowRect(h, C.byref(r)):
@@ -337,6 +346,7 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     if p is None:
         aviso(f'No se pudo abrir el juego ({C.get_last_error()}).')
         return None
+    _RESERVADOS[p.pid] = (*lugar(numero, *cfg.get('tamano', [800, 600])), time.time())
     aviso(f'Abriendo {cuenta}…')
 
     def vigilar():

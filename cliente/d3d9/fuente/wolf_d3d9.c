@@ -370,6 +370,7 @@ static void acomodar(int mover)
     DWORD est = estilo_nuestro(), ex;
     int w, h, x, y;
     if (!g_hwnd) return;
+    if (!mover && IsIconic(g_hwnd)) return;             /* minimizada: al restaurarla vuelve a su lugar y tamano */
     g_cw = cfg.ancho > 0 ? cfg.ancho : g_bbw;
     g_ch = cfg.alto > 0 ? cfg.alto : g_bbh;
     ex = (DWORD)GetWindowLongW(g_hwnd, GWL_EXSTYLE) & ~(DWORD)WS_EX_TOPMOST;
@@ -399,7 +400,10 @@ static LRESULT CALLBACK nuestra_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_ENTERSIZEMOVE: g_arrastrando = 1; break;
     case WM_EXITSIZEMOVE: g_arrastrando = 0; break;
     case WM_WINDOWPOSCHANGING:
-        if (!g_ajustando) {                             /* el juego no cambia tamano ni la pone encima de todo */
+        /* 0x8000 = SWP_STATECHANGED: minimizar o restaurar. Eso es del usuario y se deja pasar; si no, quedaba una
+         * barrita de 160x28 en la pantalla y al restaurarla seguia de ese tamano (medido el 15/12). */
+        if (!g_ajustando && !(((WINDOWPOS *)lp)->flags & 0x8000) && !IsIconic(h)) {
+            /* el juego no cambia tamano ni la pone encima de todo */
             WINDOWPOS *w = (WINDOWPOS *)lp;
             RECT r;
             r_GetWindowRect(h, &r);
@@ -411,7 +415,7 @@ static LRESULT CALLBACK nuestra_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_STYLECHANGING:
         if (!g_ajustando) {
             STYLESTRUCT *s = (STYLESTRUCT *)lp;
-            if (wp == (WPARAM)GWL_STYLE) s->styleNew = estilo_nuestro();
+            if (wp == (WPARAM)GWL_STYLE) s->styleNew = estilo_nuestro() | (s->styleOld & WS_MINIMIZE);
             else if (wp == (WPARAM)GWL_EXSTYLE) s->styleNew &= ~(DWORD)WS_EX_TOPMOST;
         }
         break;

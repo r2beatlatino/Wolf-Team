@@ -18,6 +18,7 @@ escribiría en la base real (`servidor/datos/cuentas_local.db`); `probar_nada_pr
 | test_regalos.py | buzón de regalos |
 | test_amigos_pride.py | amigos (buddy) y pride (contra GUION, PARTIDA y GUION2) |
 | test_comandos.py | comandos del chat: !reclamar, !desechar, !submaster, !quitarsub |
+| test_ventanas.py | 4 juegos abiertos seguidos: dos arriba y dos abajo, sin encimarse |
 | test_listos.py | al iniciar entran solo el master y los Listo |
 | test_integracion.py | módulos a través del servidor |
 | test_recorrido.py | recorrido completo A y B a la vez |
