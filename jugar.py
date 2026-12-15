@@ -35,7 +35,7 @@ JUEGO_DEFECTO = os.environ.get('WV_JUEGO') or os.path.join(os.path.expanduser('~
 EXE = 'Wolfteam.bin'
 MUTEX = 'SoftnyxWolfTeam.gme'
 CONTRASENA = 'local'          # el servidor local no la comprueba
-CANAL = '1'
+CANAL = '0'          # 0 = el primer servidor de la lista (el que desvia el servidor local); 1 = BATALLA DE PRUEBA (puerto 40715)
 GRABACION_DEFECTO = 'proxy-game-20261117-123605-A1'
 
 
@@ -78,11 +78,20 @@ def cuentas(cfg):
 
 # ----------------------------------------------------------------- servidor local
 def servidor_arriba():
-    try:
-        with socket.create_connection(('127.0.0.1', 39701), timeout=0.5):
-            return True
-    except OSError:
+    """¿Alguien escucha en el puerto 39701? Se mira la tabla de Windows (sin conectarse: cada conexion de
+    prueba le llegaba a la entrada del servidor como un jugador mas)."""
+    ip = C.WinDLL('iphlpapi')
+    n = W.DWORD(0)
+    ip.GetExtendedTcpTable(None, C.byref(n), False, 2, 3, 0)         # AF_INET, TCP_TABLE_OWNER_PID_LISTENER
+    buf = C.create_string_buffer(n.value)
+    if ip.GetExtendedTcpTable(buf, C.byref(n), False, 2, 3, 0):
         return False
+    filas = C.c_uint32.from_buffer(buf, 0).value
+    for i in range(filas):
+        puerto = C.c_uint32.from_buffer(buf, 4 + i * 24 + 8).value   # MIB_TCPROW_OWNER_PID.dwLocalPort
+        if socket.ntohs(puerto & 0xffff) == 39701:
+            return True
+    return False
 
 
 def levantar_servidor(grabacion=None):
