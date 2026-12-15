@@ -1745,7 +1745,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         for oc in orden(rm):                   # a todos: "jugador X cargando"
                             if oc in rm['part'] or es_obs(rm, oc):  # solo los que entran (y los observadores)
                                 a_todos(rm, 0x16, 0x17, _b16(asignar_idx(rm, oc), 3))
-                        a_todos(rm, 0x16, 0x19, bytes(16))
+                        # "empieza" (16/19) solo a los que entran: el que no dio Listo lo recibia y su juego
+                        # cargaba la partida igual (15/12). Se queda en la sala viendo a los demas "en JUEGO".
+                        for oc in orden(rm):
+                            if (oc in rm['part'] or es_obs(rm, oc)) and oc in conns:
+                                conns[oc]['push'](0x00, 0x16, 0x19, bytes(16))
                         aviso_estado(rm, True)                   # en la lista: "jugando" (16/2b)
                         emit({'t': time.time(), 'ev': 'partida_inicio', 'sala': tit,
                               'jugadores': [j[0] for j in jugadores(rm)]})
