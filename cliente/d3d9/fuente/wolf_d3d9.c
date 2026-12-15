@@ -162,8 +162,14 @@ static BOOL WINAPI m_SetCursorPos(int x, int y)
     }
     return r_SetCursorPos(x, y);
 }
+static int g_encerrado;                 /* el raton esta encerrado por nosotros en el area de dibujo */
+static int alt_apretado(void) { return (GetAsyncKeyState(VK_MENU) & 0x8000) != 0; }
+
 static BOOL WINAPI m_ClipCursor(const RECT *r)
 {
+    if (DEL_JUEGO && g_encerrado && GetForegroundWindow() == g_hwnd && !alt_apretado())
+        return TRUE;                                    /* jugando: lo encierra encerrar(), no se suelta */
+    if (r && DEL_JUEGO && alt_apretado()) return r_ClipCursor(NULL);
     if (r && DEL_JUEGO) {
         /* el juego encierra el raton en "su ventana" tal como la cree (el borde exterior, medido 15/12): se
          * encierra en el area de dibujo de verdad */
@@ -265,9 +271,35 @@ static void escalar(MSG *m)
     }
     a_virtual(&m->pt);
 }
+/* Jugando, el juego deja de encerrar el raton y el puntero se escapaba de la ventana al mover mucho
+ * (15/12). Con la ventana al frente y el puntero DENTRO del area de dibujo, se encierra ahi (como en pantalla
+ * completa). Manteniendo Alt queda libre (para ir a otra ventana); en el marco no se toca (para moverla). Se
+ * revisa desde la cola de mensajes del juego, que se lee todo el tiempo: sin hilos propios. */
+static void encerrar(void)
+{
+    static DWORD ult;
+    RECT c, cli, act;
+    POINT o, p;
+    if (!g_hwnd || !r_NtUserGetCursorPos || GetTickCount() - ult < 100) return;
+    ult = GetTickCount();
+    if (GetForegroundWindow() != g_hwnd || IsIconic(g_hwnd) || g_arrastrando || alt_apretado()) {
+        if (g_encerrado) { g_encerrado = 0; r_ClipCursor(NULL); }
+        return;
+    }
+    o = origen();
+    r_GetClientRect(g_hwnd, &cli);
+    SetRect(&c, o.x, o.y, o.x + cli.right, o.y + cli.bottom);
+    if (!g_encerrado) {
+        if (!r_NtUserGetCursorPos(&p, 1) || !PtInRect(&c, p)) return;   /* en el marco o afuera: libre */
+        g_encerrado = 1;
+    }
+    if (!GetClipCursor(&act) || !EqualRect(&act, &c)) r_ClipCursor(&c);
+}
+
 static BOOL WINAPI m_NtUserPeekMessage(LPMSG m, HWND h, UINT a, UINT b, UINT q, UINT u)
 {
     BOOL r = r_NtUserPeekMessage(m, h, a, b, q, u);
+    encerrar();
     if (r) escalar(m);                                  /* cada llamada llena un MSG nuevo: nunca dos veces */
     return r;
 }
