@@ -259,6 +259,22 @@ def _nick(con, cuenta):
         r = None
     return (r[0] if r else None) or cuenta
 
+PERFIL_FIN_NOMBRE = 99            # 13/35: el pride empieza 99 bytes despues del nombre propio
+
+def perfil_con_pride(con, cuenta, body):
+    """13/35 con el pride propio al final (VERIFICADO GUION2, MASTER y SUB-MASTER; 192 B). Sin esto, el que entra
+    teniendo pride ve la pantalla de "crear pride" (paso el 15/12). Sin pride van ceros (128 B)."""
+    p = _pride_de(con, cuenta)
+    if not p:
+        return body
+    n = 2 + body[1]
+    cola = bytearray(12)
+    cola[4] = len(_miembros(con, p['id'])) & 0xff
+    if _es(p['lider'], cuenta): cola[11] = 8         # real: MASTER 08 en [11], SUB-MASTER 08 en [10]
+    elif p['rango'] == RANGO_SUB: cola[10] = 8       # miembro normal: no grabado, queda en 0
+    return _pad(body[:n + PERFIL_FIN_NOMBRE] + struct.pack('<I', p['id']) + Lu(p['nombre'])
+                + Lu(_nick(con, p['lider'])) + bytes(cola))
+
 # [u32 a][u32 b] de los registros: DESCONOCIDO. Visto (0,1) en el MASTER y casi siempre (1,0) en el resto
 # (CuentaA01 tuvo (0,1) tambien como miembro/solicitante). Usamos MASTER (0,1), resto (1,0).
 def _solicitante(con, uid, fecha_sol):

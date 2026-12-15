@@ -41,6 +41,38 @@ async def main():
     check('aceptar: queda de miembro', con.execute('SELECT COUNT(*) FROM pride_miembros WHERE pride_id=?', (pid,)).fetchone()[0] == 2, ops(r))
     await A.send(msg(0x17, 0x1e, b'')); r = await A.rd()
     check('17/1f: cuenta y apodo del MASTER', (La(NA) + Lu(NICK)) in (get(r, 0x17, 0x1f) or [b''])[0])
+    A.w.close(); await asyncio.sleep(.5); A, ra = await cli(loginA)                  # sale y vuelve a entrar
+    p = (get(ra, 0x13, 0x35) or [b''])[0]
+    if not p:
+        await A.send(msg(0x13, 0x34, b'')); p = (get(await A.rd(), 0x13, 0x35) or [b''])[0]
+    q = p[2 + p[1] + 99:]; cab = struct.pack('<I', pid) + Lu('MANADA') + Lu(NICK)
+    check('al volver a entrar, 13/35 trae el pride y su MASTER', q.startswith(cab), q[:40].hex())
+    check('  miembros y marca de MASTER como en la grabacion', q[len(cab):len(cab) + 12] == bytes.fromhex('000000000200000000000008'))
+    # contra los dos 13/35 reales con pride (GUION2)
+    import glob, json, pride
+    reales = []
+    for f in glob.glob('proxy-game-*GUION2/private-streams.jsonl'):
+        for l in open(f, encoding='utf-8'):
+            r = json.loads(l)
+            if r.get('kind') == 'data' and r.get('server_port') == 39702 and r['direction'] == 'server_to_client':
+                b = bytes.fromhex(r['hex'])
+                while len(b) >= 8:
+                    m = t3.decrypt_message(b)
+                    if not m or not m['total']: break
+                    if m['header'][1:3] == b'\x35\x13' and len(m['body']) > 128: reales.append(m['body'])
+                    b = b[m['total']:]
+    con.execute('UPDATE cuentas SET apodo=NULL'); con.commit(); con.row_factory = sqlite3.Row
+    lu = lambda b, o: b[o + 1:o + 1 + b[o]].decode('utf-16-le')
+    for real in reales:
+        yo = lu(real, 1); o = 2 + real[1] + 99; rid = struct.unpack_from('<I', real, o)[0]
+        nom = lu(real, o + 4); jefe = lu(real, o + 5 + real[o + 4])
+        for t in ('prides', 'pride_miembros'): con.execute(f'DELETE FROM {t}')
+        otro = next(lu(x, 1) for x in reales if lu(x, 1) != yo)
+        con.execute("INSERT INTO prides (id, nombre, lider, creado) VALUES (?,?,?,0)", (rid, nom, jefe))
+        for c_ in (yo, otro): con.execute('INSERT INTO pride_miembros VALUES (?,?,?,0)', (rid, c_, 8 if c_ == jefe else 4))
+        con.commit()
+        check('perfil con pride = real, byte a byte', pride.perfil_con_pride(con, yo, real[:o].ljust(128, b'\0')) == real)
+    check('habia 2 perfiles reales con pride', len(reales) == 2, len(reales))
     print('RESULTADO:', 'OK - master del pride' if all(res) else 'revisar', f'({sum(res)}/{len(res)})')
     for x in (A, B): x.w.close()
     srv.close(); await srv.wait_closed(); con.close()
