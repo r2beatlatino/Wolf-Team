@@ -2,6 +2,12 @@
 
     python jugar.py                      ventana: estado del servidor, un boton "Jugar" por cuenta
     python jugar.py CuentaA01 CuentaB02  abre esas cuentas directo (sin ventana)
+    python jugar.py --captura            guarda una captura de la pantalla (y la deja copiada)
+
+CAPTURAS: con el juego al frente, Impr Pant y Win+Shift+S no responden (el juego se queda con el teclado;
+la imagen no esta bloqueada: medido el 15/12, GetWindowDisplayAffinity = 0). Con la ventana de este
+programa abierta, Ctrl+Alt+S (o el boton "Captura") guarda la pantalla en datos/capturas/ y la deja en el
+portapapeles para pegarla donde quieras.
 
 Como funciona (medido el 14/12):
   - El lanzador del Veterano abre  Wolfteam.bin {usuario} {contrasena} {canal}  (ver WolfVeterano.json de tu
@@ -350,6 +356,111 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     return p
 
 
+# ----------------------------------------------------------------- capturas
+CAPTURAS = os.path.join(RAIZ, 'datos', 'capturas')     # datos/ no va al repo
+
+
+class _BMPINFO(C.Structure):
+    _fields_ = [('biSize', W.DWORD), ('biWidth', W.LONG), ('biHeight', W.LONG), ('biPlanes', W.WORD),
+                ('biBitCount', W.WORD), ('biCompression', W.DWORD), ('biSizeImage', W.DWORD),
+                ('biXPelsPerMeter', W.LONG), ('biYPelsPerMeter', W.LONG), ('biClrUsed', W.DWORD),
+                ('biClrImportant', W.DWORD)]
+
+
+def _png(ancho, alto, filas):
+    import zlib
+    import struct
+
+    def trozo(tipo, datos):
+        return struct.pack('>I', len(datos)) + tipo + datos + struct.pack('>I', zlib.crc32(tipo + datos) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n' + trozo(b'IHDR', struct.pack('>IIBBBBB', ancho, alto, 8, 2, 0, 0, 0))
+            + trozo(b'IDAT', zlib.compress(b''.join(b'\x00' + f for f in filas), 6)) + trozo(b'IEND', b''))
+
+
+def capturar():
+    """Toda la pantalla (todos los monitores) -> PNG en datos/capturas/ + copia en el portapapeles.
+    Solo GDI de Windows (sin librerias extra). Devuelve la ruta del archivo."""
+    g32 = C.WinDLL('gdi32')
+    for f in (u32.GetDC, g32.CreateCompatibleDC, g32.CreateCompatibleBitmap, g32.SelectObject):
+        f.restype = C.c_void_p
+    u32.ReleaseDC.argtypes = [C.c_void_p, C.c_void_p]
+    for f in (g32.CreateCompatibleDC, g32.DeleteDC, g32.DeleteObject):
+        f.argtypes = [C.c_void_p]
+    g32.CreateCompatibleBitmap.argtypes = [C.c_void_p, C.c_int, C.c_int]
+    g32.SelectObject.argtypes = [C.c_void_p, C.c_void_p]
+    g32.BitBlt.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_int, C.c_int, W.DWORD]
+    g32.GetDIBits.argtypes = [C.c_void_p, C.c_void_p, W.UINT, W.UINT, C.c_void_p, C.c_void_p, W.UINT]
+    try:
+        viejo = u32.SetThreadDpiAwarenessContext(C.c_void_p(-4))   # pixeles de verdad aunque haya escalado
+    except AttributeError:
+        viejo = None
+    try:
+        x, y, ancho, alto = (u32.GetSystemMetrics(i) for i in (76, 77, 78, 79))   # pantalla virtual
+        pantalla = u32.GetDC(None)
+        dc = g32.CreateCompatibleDC(pantalla)
+        bmp = g32.CreateCompatibleBitmap(pantalla, ancho, alto)
+        g32.SelectObject(dc, bmp)
+        g32.BitBlt(dc, 0, 0, ancho, alto, pantalla, x, y, 0x00CC0020 | 0x40000000)   # SRCCOPY | CAPTUREBLT
+        info = _BMPINFO(C.sizeof(_BMPINFO), ancho, -alto, 1, 32, 0)                # de arriba abajo, BGRA
+        crudo = C.create_string_buffer(ancho * alto * 4)
+        g32.GetDIBits(dc, bmp, 0, alto, crudo, C.byref(info), 0)
+        g32.DeleteObject(bmp); g32.DeleteDC(dc); u32.ReleaseDC(None, pantalla)
+    finally:
+        if viejo:
+            u32.SetThreadDpiAwarenessContext(C.c_void_p(viejo))
+    datos = crudo.raw
+    filas = []
+    for i in range(alto):                                    # BGRA -> RGB
+        f = bytearray(datos[i * ancho * 4:(i + 1) * ancho * 4])
+        rgb = bytearray(ancho * 3)
+        rgb[0::3] = f[2::4]; rgb[1::3] = f[1::4]; rgb[2::3] = f[0::4]
+        filas.append(bytes(rgb))
+    os.makedirs(CAPTURAS, exist_ok=True)
+    ruta = os.path.join(CAPTURAS, time.strftime('captura-%Y%m%d-%H%M%S.png'))
+    with open(ruta, 'wb') as fh:
+        fh.write(_png(ancho, alto, filas))
+    _al_portapapeles(ancho, alto, datos)
+    return ruta
+
+
+def _al_portapapeles(ancho, alto, bgra):
+    """La imagen como CF_DIB (32 bits, de abajo arriba): se pega con Ctrl+V en el chat, Paint, Discord..."""
+    k32.GlobalAlloc.restype = C.c_void_p; k32.GlobalAlloc.argtypes = [W.UINT, C.c_size_t]
+    k32.GlobalLock.restype = C.c_void_p; k32.GlobalLock.argtypes = [C.c_void_p]
+    k32.GlobalUnlock.argtypes = [C.c_void_p]
+    u32.SetClipboardData.argtypes = [W.UINT, C.c_void_p]; u32.SetClipboardData.restype = C.c_void_p
+    cab = bytes(_BMPINFO(C.sizeof(_BMPINFO), ancho, alto, 1, 32, 0, ancho * alto * 4))
+    filas = b''.join(bgra[i * ancho * 4:(i + 1) * ancho * 4] for i in range(alto - 1, -1, -1))
+    todo = cab + filas
+    h = k32.GlobalAlloc(0x0002, len(todo))                   # GMEM_MOVEABLE
+    if not h:
+        return False
+    C.memmove(k32.GlobalLock(h), todo, len(todo)); k32.GlobalUnlock(h)
+    if not u32.OpenClipboard(None):
+        return False
+    try:
+        u32.EmptyClipboard()
+        return bool(u32.SetClipboardData(8, h))              # CF_DIB (Windows se queda con la memoria)
+    finally:
+        u32.CloseClipboard()
+
+
+def tecla_captura(al_capturar):
+    """Ctrl+Alt+S en todo Windows (aunque el juego este al frente) -> capturar(). Hilo con su cola de mensajes."""
+    def hilo():
+        if not u32.RegisterHotKey(None, 1, 0x0001 | 0x0002 | 0x4000, ord('S')):   # ALT|CTRL|NOREPEAT
+            al_capturar(None, 'No se pudo tomar Ctrl+Alt+S (lo usa otro programa). Usa el boton "Captura".')
+            return
+        msg = W.MSG()
+        while u32.GetMessageW(C.byref(msg), None, 0, 0) > 0:
+            if msg.message == 0x0312:                        # WM_HOTKEY
+                try:
+                    al_capturar(capturar(), None)
+                except Exception as e:
+                    al_capturar(None, f'No se pudo capturar: {e}')
+    threading.Thread(target=hilo, daemon=True).start()
+
+
 # ----------------------------------------------------------------- ventana
 def ventana():
     import tkinter as tk
@@ -417,7 +528,20 @@ def ventana():
     caja.grid(row=0, column=1, padx=(6, 0)); caja.bind('<<ComboboxSelected>>', cambiar_tamano)
     ttk.Label(fila3, text='(640×480: caben 4)', foreground='#666').grid(row=0, column=2, padx=(6, 0))
 
-    ttk.Label(m, textvariable=aviso_txt, foreground='#1a5fb4', wraplength=380).grid(row=6, column=0, sticky='w', pady=(12, 0))
+    def capturado(ruta, error):
+        aviso(error or f'Captura guardada y copiada (pégala con Ctrl+V): {os.path.basename(ruta)}')
+
+    def captura_boton():
+        raiz.iconify()                                   # que no salga esta ventana en la foto
+        raiz.after(400, lambda: (capturado(capturar(), None), raiz.deiconify()))
+    fila4 = ttk.Frame(m); fila4.grid(row=6, column=0, sticky='w', pady=(10, 0))
+    ttk.Button(fila4, text='Captura', command=captura_boton).grid(row=0, column=0)
+    ttk.Button(fila4, text='Abrir carpeta', command=lambda: (os.makedirs(CAPTURAS, exist_ok=True),
+                                                             os.startfile(CAPTURAS))).grid(row=0, column=1, padx=(6, 0))
+    ttk.Label(fila4, text='o Ctrl+Alt+S con el juego al frente', foreground='#666').grid(row=0, column=2, padx=(8, 0))
+    tecla_captura(capturado)
+
+    ttk.Label(m, textvariable=aviso_txt, foreground='#1a5fb4', wraplength=380).grid(row=7, column=0, sticky='w', pady=(12, 0))
 
     def tic():
         arriba = servidor_arriba()
@@ -433,6 +557,8 @@ def main():
     nombres = sys.argv[1:]
     if not nombres:
         return ventana()
+    if nombres == ['--captura']:
+        print('Captura:', capturar()); return
     cfg = leer_config()
     if 'tamano' not in cfg and len(nombres) + len(juegos_abiertos()) > 2:
         cfg['tamano'] = [640, 480]                     # con mas de 2 cuentas: 4 en cuadricula sin encimarse
