@@ -43,8 +43,13 @@ Este repositorio contiene **solo el servidor y sus herramientas**. El cliente (`
 ```bash
 pip install -r requirements.txt
 python servidor/extraer_datos.py
-python servidor/launcher.py --capture <tu carpeta proxy-game-*>
+python jugar.py
 ```
+
+`jugar.py` abre una ventana con el estado del servidor local (botón **Levantar servidor**) y un botón **Jugar**
+por cada cuenta: el juego entra directo, **sin usuario ni contraseña**, y se pueden abrir **varias cuentas a la
+vez** (cierra el mutex `SoftnyxWolfTeam.gme` que deja una sola copia). También desde la consola:
+`python jugar.py CuentaA01 CuentaB02`. No necesita el lanzador ni la web del servidor original.
 
 Requiere **Python 3.10 o más nuevo** y permisos de administrador para el lanzador y el grabador, que usan
 **WinDivert 2.2.2** (se baja de su página oficial y va en `servidor/tools/WinDivert-2.2.2-A/x64/`).
