@@ -9,6 +9,10 @@ Como funciona (medido el 14/12):
   - Una sola copia por PC: el juego crea el mutex "SoftnyxWolfTeam.gme". Apenas aparece, este programa lo
     cierra dentro del juego (DuplicateHandle con DUPLICATE_CLOSE_SOURCE), y se puede abrir otra cuenta.
   - El servidor local lo levanta servidor/launcher.py (pide permiso de administrador por WinDivert).
+  - Modo ventana (por defecto 800x600): el juego no tiene la opcion, pero el d3d9.dll del Veterano ("wvmira")
+    convierte la pantalla completa en ventana sin bordes con [Pantalla] SinBordes=1 en wvmira.ini, y escala la
+    imagen si la ventana mide otra cosa. Este programa pone esa opcion y acomoda cada ventana en fila.
+    Sin el modo ventana, la segunda copia no puede crear su video (la primera ocupa la pantalla en exclusiva).
 Lo que cada uno configura (carpeta del juego, cuentas extra) se guarda en datos/jugar.json (no va al repo).
 """
 import ctypes as C
@@ -154,6 +158,96 @@ def juegos_abiertos():
     return [int(l.split('","')[1]) for l in out.splitlines() if l.startswith(f'"{EXE}')]
 
 
+# ----------------------------------------------------------------- modo ventana
+u32 = C.WinDLL('user32')
+try:
+    u32.SetProcessDPIAware()
+except (AttributeError, OSError):
+    pass
+
+
+def poner_sin_bordes(juego, activo):
+    """[Pantalla] SinBordes=1/0 en wvmira.ini del juego (guarda una copia del original en datos/)."""
+    ini = os.path.join(juego, 'wvmira.ini')
+    if not os.path.isfile(ini):
+        return False
+    copia = os.path.join(RAIZ, 'datos', 'wvmira.original.ini')
+    if not os.path.exists(copia):
+        try:
+            os.makedirs(os.path.dirname(copia), exist_ok=True)
+            with open(ini, 'rb') as a, open(copia, 'wb') as b:
+                b.write(a.read())
+        except OSError:
+            pass
+    with open(ini, encoding='latin-1') as f:
+        lineas = f.read().splitlines()
+    valor = f'SinBordes={1 if activo else 0}'
+    sec = next((i for i, l in enumerate(lineas) if l.strip().lower() == '[pantalla]'), None)
+    if sec is None:
+        lineas += ['', '[Pantalla]', valor]
+    else:
+        fin = next((i for i in range(sec + 1, len(lineas)) if lineas[i].strip().startswith('[')), len(lineas))
+        k = next((i for i in range(sec + 1, fin) if lineas[i].split('=')[0].strip().lower() == 'sinbordes'), None)
+        if k is None:
+            lineas.insert(sec + 1, valor)
+        else:
+            lineas[k] = valor
+    with open(ini, 'w', encoding='latin-1', newline='\r\n') as f:
+        f.write('\n'.join(lineas) + '\n')
+    return True
+
+
+def ventana_de(pid):
+    """La ventana principal del juego (clase 'Softnyx') del proceso `pid`, o None."""
+    res = []
+
+    @C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def cb(h, _):
+        p = W.DWORD(); u32.GetWindowThreadProcessId(h, C.byref(p))
+        if p.value == pid and u32.IsWindowVisible(h):
+            cl = C.create_unicode_buffer(64); u32.GetClassNameW(h, cl, 64)
+            if cl.value == 'Softnyx':
+                res.append(h)
+        return True
+    u32.EnumWindows(cb, 0)
+    return res[0] if res else None
+
+
+def lugar(n, ancho, alto):
+    """Posicion de la ventana numero n: en fila, y si no entran, en la fila de abajo."""
+    pantalla = u32.GetSystemMetrics(0)
+    por_fila = max(1, (pantalla - 20) // (ancho + 20))
+    return 20 + (n % por_fila) * (ancho + 20), 40 + (n // por_fila) * (alto + 40)
+
+
+def acomodar(pid, n, ancho, alto, segundos=60):
+    """Pone la ventana del juego en ancho x alto y la mantiene asi (el juego la agranda al cambiar de pantalla)."""
+    x, y = lugar(n, ancho, alto)
+    fin = time.time() + segundos
+    while time.time() < fin:
+        h = ventana_de(pid)
+        if h and not u32.IsIconic(h):
+            r = W.RECT(); u32.GetWindowRect(h, C.byref(r))
+            if (r.right - r.left, r.bottom - r.top) != (ancho, alto):
+                u32.SetWindowPos(h, None, x, y, ancho, alto, 0x0004 | 0x0040)   # NOZORDER | SHOWWINDOW
+        time.sleep(1)
+
+
+def vigilar_ventanas(cfg):
+    """Mientras la ventana del lanzador este abierta: cada copia del juego sigue en su tamano."""
+    while True:
+        if cfg.get('ventana', True):
+            ancho, alto = cfg.get('tamano', [800, 600])
+            for n, pid in enumerate(sorted(juegos_abiertos())):
+                h = ventana_de(pid)
+                if h and not u32.IsIconic(h):
+                    r = W.RECT(); u32.GetWindowRect(h, C.byref(r))
+                    if (r.right - r.left, r.bottom - r.top) != (ancho, alto):
+                        x, y = lugar(n, ancho, alto)
+                        u32.SetWindowPos(h, None, x, y, ancho, alto, 0x0004 | 0x0040)
+        time.sleep(2)
+
+
 # ----------------------------------------------------------------- abrir una cuenta
 def jugar(cuenta, cfg, aviso=print, esperar=False):
     """Abre el juego con `cuenta` y, cuando aparece su mutex, lo cierra (para poder abrir otra).
@@ -163,8 +257,13 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     if not os.path.isfile(exe):
         aviso(f'No encuentro {EXE} en {juego}. Elige la carpeta del juego.')
         return None
-    for pid in juegos_abiertos():                      # por si alguna copia se abrio por otro lado
+    abiertos = juegos_abiertos()
+    for pid in abiertos:                               # por si alguna copia se abrio por otro lado
         cerrar_mutex(pid)
+    en_ventana = cfg.get('ventana', True)
+    if not poner_sin_bordes(juego, en_ventana) and en_ventana:
+        aviso('No encontre wvmira.ini: el juego abrira en pantalla completa.')
+    numero = len(abiertos)
     extra = [str(a) for a in cfg.get('argumentos_extra', [])]
     p = subprocess.Popen([exe, cuenta, CONTRASENA, str(cfg.get('canal', CANAL))] + extra, cwd=juego)
     aviso(f'Abriendo {cuenta}…')
@@ -177,6 +276,9 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
                 return
             if cerrar_mutex(p.pid):
                 aviso(f'{cuenta}: abierto. Ya puedes abrir otra cuenta.')
+                if en_ventana:
+                    ancho, alto = cfg.get('tamano', [800, 600])
+                    acomodar(p.pid, numero, ancho, alto, segundos=8 if esperar else 20)
                 return
         aviso(f'{cuenta}: abierto (no encontre el mutex; si no abre otra copia, espera a que cargue).')
     if esperar:
@@ -238,7 +340,16 @@ def ventana():
     ttk.Label(fila2, textvariable=carpeta, foreground='#666', wraplength=300).grid(row=0, column=1, sticky='w', padx=4)
     ttk.Button(fila2, text='Cambiar…', command=elegir).grid(row=0, column=2)
 
-    ttk.Label(m, textvariable=aviso_txt, foreground='#1a5fb4', wraplength=380).grid(row=5, column=0, sticky='w', pady=(12, 0))
+    modo = tk.BooleanVar(value=cfg.get('ventana', True))
+
+    def cambiar_modo():
+        cfg['ventana'] = bool(modo.get()); guardar_config(cfg)
+    ancho, alto = cfg.get('tamano', [800, 600])
+    ttk.Checkbutton(m, text=f'Modo ventana {ancho}×{alto} (necesario para abrir varias cuentas)', variable=modo,
+                    command=cambiar_modo).grid(row=5, column=0, sticky='w', pady=(10, 0))
+
+    ttk.Label(m, textvariable=aviso_txt, foreground='#1a5fb4', wraplength=380).grid(row=6, column=0, sticky='w', pady=(12, 0))
+    threading.Thread(target=vigilar_ventanas, args=(cfg,), daemon=True).start()
 
     def tic():
         arriba = servidor_arriba()

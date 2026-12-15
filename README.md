@@ -51,6 +51,10 @@ por cada cuenta: el juego entra directo, **sin usuario ni contraseña**, y se pu
 vez** (cierra el mutex `SoftnyxWolfTeam.gme` que deja una sola copia). También desde la consola:
 `python jugar.py CuentaA01 CuentaB02`. No necesita el lanzador ni la web del servidor original.
 
+La casilla **Modo ventana 800×600** (activa por defecto) pone cada juego en una ventana de 800×600, en fila. El
+juego no tiene esa opción: la da el `d3d9.dll` del Veterano (wvmira) con `[Pantalla] SinBordes=1` en `wvmira.ini`,
+y escala la imagen. Sin ella, la segunda copia falla al crear su video porque la primera ocupa la pantalla.
+
 Requiere **Python 3.10 o más nuevo** y permisos de administrador para el lanzador y el grabador, que usan
 **WinDivert 2.2.2** (se baja de su página oficial y va en `servidor/tools/WinDivert-2.2.2-A/x64/`).
 
