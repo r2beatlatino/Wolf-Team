@@ -43,6 +43,9 @@ jobs:
       - name: grabador (no guarda el inicio de sesión)
         run: python pruebas/test_grabador.py
 
+      - name: equipo (los 4 conjuntos de armas se reponen si faltan o quedan vacíos)
+        run: python pruebas/test_sets_kit.py
+
       - name: broker (cifrado de la entrada)
         run: python broker/test_broker.py
 

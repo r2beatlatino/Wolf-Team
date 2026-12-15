@@ -234,6 +234,22 @@ def lugar(n, ancho, alto):
     return 10 + (n % por_fila) * (w + 10) + (fila * 20 if y < 10 + fila * (h + 10) else 0), y
 
 
+def hueco_libre(cfg, abiertos):
+    """El primer lugar de la cuadricula sin ventana (si se cerro una del medio, la nueva va ahi)."""
+    ancho, alto = cfg.get('tamano', [800, 600])
+    ocupados = set()
+    for pid in abiertos:
+        h = ventana_de(pid)
+        r = W.RECT()
+        if h and u32.GetWindowRect(h, C.byref(r)):
+            ocupados.add((r.left, r.top))
+    cerca = lambda x, y: any(abs(x - a) < 60 and abs(y - b) < 60 for a, b in ocupados)   # aunque la hayan movido un poco
+    n = 0
+    while cerca(*lugar(n, ancho, alto)):
+        n += 1
+    return n
+
+
 def entorno_ventana(cfg, n):
     """Lo que lee nuestro d3d9.dll (WT_*) para la copia numero n."""
     ancho, alto = cfg.get('tamano', [800, 600])
@@ -308,7 +324,7 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     problema = preparar_dll(juego)
     if problema:
         aviso(problema)
-    numero = len(abiertos)
+    numero = hueco_libre(cfg, abiertos)
     extra = [str(a) for a in cfg.get('argumentos_extra', [])]
     p = abrir_sin_quedarse(exe, [cuenta, CONTRASENA, str(cfg.get('canal', CANAL))] + extra, juego,
                            entorno_ventana(cfg, numero))

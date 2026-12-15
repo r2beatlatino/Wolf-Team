@@ -1319,6 +1319,15 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             emit({'t': time.time(), 'ev': 'perfil_monedas_ERROR', 'error': repr(e)})
             body = rewrite_pid(body, b2, b1, pid)
             writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
+            if b2 == 0x16 and b1 == 0x01:          # y cuales de esas salas estan jugando (16/2b, como en vivo)
+                # (15/12) El aviso "jugando" solo les llegaba a los que ya estaban en el lobby cuando empezo
+                # la partida: el que iniciaba sesion despues veia la sala "esperando", al entrar le salia
+                # "Listo" en vez de "Iniciar juego" y no podia unirse a la partida empezada.
+                for _rm in rooms.values():
+                    if _rm.get('jugando') and not _rm.get('terminada'):
+                        writer.write(t3.encrypt_message(0x00, 0x2b, 0x16, seq,
+                                                        (bytes([0]) + _nro(_rm) + b'\x01').ljust(16, b'\x00')))
+                        seq += 1
 
         def push(b0, b2, b1, body):   # empuje CRUDO; usable desde otra conexion
             nonlocal seq

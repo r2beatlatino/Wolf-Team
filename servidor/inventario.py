@@ -267,6 +267,7 @@ def _asegurar(con, nombre):
         t = time.time()
         con.execute('INSERT INTO cuentas (nombre, experiencia, dinero, nivel, creada, ultima_vez) VALUES (?,?,?,?,?,?)',
                     (nombre, cuentas_db.exp_inicio(), cuentas_db.DINERO_INICIAL, cuentas_db.nivel_inicio(), t, t))
+    _reponer_sets(con, nombre)
     if con.execute('SELECT 1 FROM inv_monedas WHERE nombre=?', (nombre,)).fetchone() is not None:
         return
     con.execute('INSERT INTO inv_monedas (nombre) VALUES (?)', (nombre,))
@@ -281,11 +282,20 @@ def _asegurar(con, nombre):
     if con.execute('SELECT 1 FROM inv_ranuras WHERE nombre=?', (nombre,)).fetchone() is None:
         for idx, c, st, c2 in _KIT_RANURAS:
             con.execute('INSERT INTO inv_ranuras (nombre, idx, codigo, estado, codigo2) VALUES (?,?,?,?,?)', (nombre, idx, c, st, c2))
-    if con.execute('SELECT 1 FROM inv_sets WHERE nombre=?', (nombre,)).fetchone() is None:
-        for idx in range(4):
-            s = dict(w=[(0x0bb9, 0), (0, 0), (0x03e9, 0)], c=[0] * 17, ch=0x07d1, last=0x0a if idx == 0 else 0)
-            con.execute('INSERT INTO inv_sets VALUES (?,?,?)', (nombre, idx, set_bytes(s)))
+    _reponer_sets(con, nombre)
     con.commit()
+
+
+def _reponer_sets(con, nombre):
+    """Los 4 conjuntos de equipo: el que falte o este del todo vacio (sin armas ni personaje) vuelve al del kit.
+    Pasaba (15/12) tras vaciar_inventario.py, que borra los conjuntos: la cuenta ya tenia monedas, el kit no se
+    recreaba y el juego guardaba un conjunto vacio; en la partida quedaba con una sola arma."""
+    hay = {r[0]: bytes(r[1]) for r in con.execute('SELECT idx, datos FROM inv_sets WHERE nombre=?', (nombre,))}
+    for idx in range(4):
+        if idx not in hay or not any(hay[idx]):
+            s = dict(w=[(0x0bb9, 0), (0, 0), (0x03e9, 0)], c=[0] * 17, ch=0x07d1, last=0x0a if idx == 0 else 0)
+            con.execute('INSERT OR REPLACE INTO inv_sets VALUES (?,?,?)', (nombre, idx, set_bytes(s)))
+            con.commit()
 
 
 def monedas(con, nombre):
