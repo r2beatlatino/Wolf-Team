@@ -9,10 +9,12 @@ Como funciona (medido el 14/12):
   - Una sola copia por PC: el juego crea el mutex "SoftnyxWolfTeam.gme". Apenas aparece, este programa lo
     cierra dentro del juego (DuplicateHandle con DUPLICATE_CLOSE_SOURCE), y se puede abrir otra cuenta.
   - El servidor local lo levanta servidor/launcher.py (pide permiso de administrador por WinDivert).
-  - Modo ventana (por defecto 800x600): el juego no tiene la opcion, pero el d3d9.dll del Veterano ("wvmira")
-    convierte la pantalla completa en ventana sin bordes con [Pantalla] SinBordes=1 en wvmira.ini, y escala la
-    imagen si la ventana mide otra cosa. Este programa pone esa opcion y acomoda cada ventana en fila.
-    Sin el modo ventana, la segunda copia no puede crear su video (la primera ocupa la pantalla en exclusiva).
+  - El d3d9.dll del Veterano ("wvmira") NO hace falta en local: por defecto se aparta (d3d9.dll ->
+    d3d9.dll.veterano) antes de abrir el juego. Trae antitrampas que avisa a su web; lo que hace esta anotado en
+    documentacion/d3d9_del_veterano.md.
+  - Modo ventana 800x600 (opcional, apagado por defecto): el juego no lo tiene; lo da ese dll con
+    [Pantalla] SinBordes=1 en wvmira.ini. Con la casilla, el dll vuelve a su lugar y cada ventana se acomoda
+    en fila, con marco. Sin modo ventana, la segunda copia no puede crear su video (la primera ocupa la pantalla).
 Lo que cada uno configura (carpeta del juego, cuentas extra) se guarda en datos/jugar.json (no va al repo).
 """
 import ctypes as C
@@ -166,6 +168,24 @@ except (AttributeError, OSError):
     pass
 
 
+def dll_veterano(juego, usar):
+    """Pone (usar=True) o aparta (usar=False) el d3d9.dll del Veterano. Solo toca ese dll (lleva 'wvmira')."""
+    dll, aparte = os.path.join(juego, 'd3d9.dll'), os.path.join(juego, 'd3d9.dll.veterano')
+    try:
+        if usar:
+            if os.path.exists(aparte) and not os.path.exists(dll):
+                os.replace(aparte, dll)
+            return os.path.exists(dll)
+        if os.path.exists(dll):
+            with open(dll, 'rb') as f:
+                es_del_veterano = b'wvmira' in f.read()
+            if es_del_veterano:
+                os.replace(dll, aparte)                # si el lanzador del Veterano lo volvio a bajar, queda el nuevo
+        return True
+    except OSError:
+        return False
+
+
 def poner_sin_bordes(juego, activo):
     """[Pantalla] SinBordes=1/0 en wvmira.ini del juego (guarda una copia del original en datos/)."""
     ini = os.path.join(juego, 'wvmira.ini')
@@ -263,7 +283,7 @@ def acomodar(pid, n, ancho, alto, marco=True, segundos=60):
 def vigilar_ventanas(cfg):
     """Mientras la ventana del lanzador este abierta: cada copia del juego sigue con su marco y su tamano."""
     while True:
-        if cfg.get('ventana', True):
+        if cfg.get('ventana', False):
             ancho, alto = cfg.get('tamano', [800, 600])
             for n, pid in enumerate(sorted(juegos_abiertos())):
                 ajustar(ventana_de(pid), n, ancho, alto, cfg.get('marco', True))
@@ -328,8 +348,12 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     abiertos = juegos_abiertos()
     for pid in abiertos:                               # por si alguna copia se abrio por otro lado
         cerrar_mutex(pid)
-    en_ventana = cfg.get('ventana', True)
-    if not poner_sin_bordes(juego, en_ventana) and en_ventana:
+    en_ventana = cfg.get('ventana', False)
+    if not dll_veterano(juego, en_ventana):
+        aviso('No se pudo mover el d3d9.dll del Veterano (¿un juego abierto?).' if not en_ventana else
+              'El modo ventana necesita el d3d9.dll del Veterano y no esta: el juego abrira en pantalla completa.')
+        en_ventana = False
+    elif en_ventana and not poner_sin_bordes(juego, True):
         aviso('No encontre wvmira.ini: el juego abrira en pantalla completa.')
     numero = len(abiertos)
     extra = [str(a) for a in cfg.get('argumentos_extra', [])]
@@ -411,12 +435,12 @@ def ventana():
     ttk.Label(fila2, textvariable=carpeta, foreground='#666', wraplength=300).grid(row=0, column=1, sticky='w', padx=4)
     ttk.Button(fila2, text='Cambiar…', command=elegir).grid(row=0, column=2)
 
-    modo = tk.BooleanVar(value=cfg.get('ventana', True))
+    modo = tk.BooleanVar(value=cfg.get('ventana', False))
 
     def cambiar_modo():
         cfg['ventana'] = bool(modo.get()); guardar_config(cfg)
     ancho, alto = cfg.get('tamano', [800, 600])
-    ttk.Checkbutton(m, text=f'Modo ventana {ancho}×{alto} (necesario para abrir varias cuentas)', variable=modo,
+    ttk.Checkbutton(m, text=f'Modo ventana {ancho}×{alto} (usa el d3d9.dll del Veterano; para varias cuentas)', variable=modo,
                     command=cambiar_modo).grid(row=5, column=0, sticky='w', pady=(10, 0))
 
     ttk.Label(m, textvariable=aviso_txt, foreground='#1a5fb4', wraplength=380).grid(row=6, column=0, sticky='w', pady=(12, 0))

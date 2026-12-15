@@ -51,10 +51,13 @@ por cada cuenta: el juego entra directo, **sin usuario ni contraseña**, y se pu
 vez** (cierra el mutex `SoftnyxWolfTeam.gme` que deja una sola copia). También desde la consola:
 `python jugar.py CuentaA01 CuentaB02`. No necesita el lanzador ni la web del servidor original.
 
-La casilla **Modo ventana 800×600** (activa por defecto) pone cada juego en una ventana de 800×600, en fila. El
-juego no tiene esa opción: la da el `d3d9.dll` del Veterano (wvmira) con `[Pantalla] SinBordes=1` en `wvmira.ini`,
-y escala la imagen. Sin ella, la segunda copia falla al crear su video porque la primera ocupa la pantalla.
-Cada ventana lleva barra de título (mover, minimizar) y su área de juego queda en 800×600 exactos.
+El `d3d9.dll` del servidor original ("wvmira") **no hace falta** en local: `jugar.py` lo aparta antes de abrir
+el juego (queda como `d3d9.dll.veterano`). Lo que trae (modo ventana, mira, parches de juego, antitrampas) está
+anotado en [documentacion/d3d9_del_veterano.md](documentacion/d3d9_del_veterano.md).
+
+La casilla **Modo ventana 800×600** (apagada por defecto) vuelve a poner ese dll solo para tener ventanas: el juego
+no trae modo ventana, y sin él la segunda copia falla al crear su video porque la primera ocupa la pantalla.
+Cada ventana lleva barra de título y su área de juego queda en 800×600 exactos.
 
 **Sin la web del servidor original:** `servidor/firewall_local.ps1 activar` crea una regla de firewall que no deja a
 `Wolfteam.bin` llegar a los puertos web (80/443) del servidor original, donde el `d3d9.dll` del Veterano manda los
