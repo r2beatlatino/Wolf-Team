@@ -1,0 +1,2 @@
+# El cifrado del juego (servidor/broker/type3_cipher.py)
+pycryptodome>=3.18

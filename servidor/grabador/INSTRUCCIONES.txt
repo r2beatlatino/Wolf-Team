@@ -1,0 +1,39 @@
+GRABADOR WOLF - instrucciones
+=============================
+
+Para qué sirve
+--------------
+Graba TODO lo que el juego Wolf Veterano habla con el servidor mientras juegas: lobby, salas,
+partidas de cualquier modo, tienda, inventario, regalos, pride, amigos, mensajes, perfiles...
+Cuantas más cosas distintas hagas, más podemos aprender (también lo que parece poco importante).
+- NO cambia el juego ni sus archivos.
+- NO guarda tu contraseña: el mensaje de inicio de sesión se descarta antes de grabar.
+- Sí quedan en la grabación tu nombre de jugador, tus partidas y el chat. Compártela solo
+  con quien te la pidió y por privado.
+
+Instalar
+--------
+1. Descomprime el zip en una carpeta (por ejemplo en el Escritorio).
+2. Abre la carpeta GrabadorWolf y haz doble clic en GrabadorWolf.exe.
+3. Windows pedirá permiso de administrador: pulsa "Sí". Hace falta para poder grabar.
+   Si sale "Windows protegió su PC": "Más información" -> "Ejecutar de todas formas".
+   Si el antivirus lo bloquea, es por WinDivert (la pieza que permite grabar): hay que permitirlo.
+
+Grabar
+------
+1. Abre el grabador ANTES que el juego.
+2. Si quieres, ponle un nombre a la grabación (ej.: Todo, Destruccion, Tienda) y elige otra carpeta.
+3. Pulsa "Iniciar grabación".
+4. Abre el juego, entra y juega normal. No hay límite de tiempo.
+   En la ventana verás el tiempo, las conexiones del juego (deben ser 3 o más) y el tamaño.
+5. Al terminar, CIERRA EL JUEGO primero y después pulsa "Detener grabación".
+   (Si lo detienes con el juego abierto, el juego se desconecta.)
+6. Se crea un archivo .zip con la fecha y el nombre que pusiste. Pulsa "Abrir carpeta",
+   y envía ese .zip.
+
+Consejos para que la grabación sirva
+------------------------------------
+- Prueba botones y menús distintos: ranking, eventos, escudos y logo del pride, mejorar armas,
+  carrito, ONE A DAY, invitar a sala, votar expulsión, espectador, ladder, modos contra la IA.
+- En los modos (Destruccion, IceHold, Hero, CTF...) juega la partida completa, hasta los resultados.
+- Si pasa algo raro (empate, alguien se sale, se acaba el tiempo), anota la hora aproximada.

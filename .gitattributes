@@ -1,0 +1,4 @@
+# los archivos de GitHub Actions con fin de línea Unix aunque se clone en Windows
+.github/** text eol=lf
+*.exe binary
+*.xfs binary

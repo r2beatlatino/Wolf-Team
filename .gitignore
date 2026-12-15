@@ -1,0 +1,66 @@
+# ============================================================================
+#  Qué NO se sube a GitHub.
+#
+#  Hay dos motivos para que un archivo esté en esta lista:
+#    1. Es PRIVADO  (cuentas, grabaciones de partidas, la semilla del cifrado, rutas de cada uno).
+#    2. NO ES NUESTRO (archivos que salen del cliente del juego de Softnyx).
+#
+#  Si dudas de un archivo, no lo subas. Es más fácil agregarlo después que
+#  borrarlo del historial de Git una vez que se publicó.
+#  servidor/pruebas/probar_nada_prohibido.py revisa lo que ya sigue git.
+# ============================================================================
+
+# --- 1. PRIVADO: nunca, por ningún motivo -------------------------------------
+datos/*
+!datos/LEEME.md
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.env
+*.key
+*.pem
+
+# Grabaciones de red y sesiones (traen datos reales de las cuentas)
+servidor/proxy-*/
+servidor/launcher-session-*/
+servidor/local-lobby-*/
+servidor/active-proxy.json
+servidor/launcher.db
+*.jsonl
+*.pcapng
+*.pkl
+*_ejemplos.json
+
+# --- 2. NO ES NUESTRO: archivos del cliente del juego -------------------------
+*.xfs
+*.exe
+*.dll
+*.sys
+*.dtx
+*.bin
+*.dat
+*.wav
+*.zip
+# WinDivert se baja aparte (ver servidor/transparent_proxy.py)
+servidor/tools/
+# Tablas que extraer_datos.py saca de TU cliente
+servidor/datos_estaticos/articulos.json
+servidor/datos_estaticos/paquetes.json
+servidor/datos_estaticos/tienda_completa.json
+servidor/datos_estaticos/tienda_pestanas.json
+servidor/datos_estaticos/iconos/
+servidor/cuadros/
+servidor/descargas/
+
+# --- 3. Basura de trabajo -----------------------------------------------------
+__pycache__/
+*.py[cod]
+*.log
+*.bak
+*.tmp
+.venv/
+venv/
+.vscode/
+.idea/
+Thumbs.db

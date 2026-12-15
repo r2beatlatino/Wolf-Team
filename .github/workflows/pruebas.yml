@@ -1,0 +1,47 @@
+# Las pruebas del servidor en cada PR y en cada push a develop / main. Sin el juego, sin la semilla y sin
+# grabaciones (eso lo pone cada uno): que compile, que no se cuele nada prohibido, y las pruebas que no
+# necesitan datos privados. Un PR con una prueba en rojo no se fusiona (ver CONTRIBUIR.md).
+name: pruebas
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:          # el botón «Run workflow» en la pestaña Actions
+
+jobs:
+  servidor:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        working-directory: servidor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r ../requirements.txt
+
+      - name: compila (todo el servidor, las herramientas y las pruebas)
+        run: python -m compileall -q .
+
+      - name: nada prohibido (cliente del juego, datos personales, grabaciones, semilla)
+        run: python pruebas/probar_nada_prohibido.py
+
+      - name: rojo y azul (personaje equipado)
+        run: python pruebas/test_colores.py
+
+      - name: niveles y rangos por GP
+        run: python pruebas/test_niveles.py
+
+      - name: pride en las listas
+        run: python pruebas/test_pride_listas.py
+
+      - name: grabador (no guarda el inicio de sesión)
+        run: python pruebas/test_grabador.py
+
+      - name: broker (cifrado de la entrada)
+        run: python broker/test_broker.py

@@ -1,0 +1,5 @@
+{
+  "_nota": "Personajes que el servidor local entrega SIEMPRE permanentes (al comprarlos, en paquetes o cajas). 'todos': true = todos los personajes. Codigos en decimal. Los que ya se tienen se cambian con: python hacer_permanente.py <cuenta> <codigo|todos>",
+  "todos": false,
+  "codigos": []
+}

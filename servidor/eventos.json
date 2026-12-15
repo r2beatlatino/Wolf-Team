@@ -1,0 +1,33 @@
+{
+  "_nota": "Eventos del dia que muestra el servidor LOCAL (ver eventos.py). tipo: kills (bajas de hoy) o minutos (tiempo jugado hoy). Sin inicio/fin = hoy de 00:00 a 23:59 (AAAAMMDDhhmm). Premio: codigo del articulo (decimal) y dias; codigo 0 = sin articulo. Metas y premios iguales a los del evento grabado el 20/11.",
+  "eventos": [
+    {
+      "id": "0x29000066",
+      "activo": true,
+      "titulo": "BAJAS DE HOY - premios por cada meta",
+      "tipo": "kills",
+      "metas": [
+        {"meta": 50, "codigo": 3235, "dias": 3},
+        {"meta": 100, "codigo": 16019, "dias": 15},
+        {"meta": 150, "codigo": 14262, "dias": 7},
+        {"meta": 200, "codigo": 3033, "dias": 7},
+        {"meta": 250, "codigo": 14367, "dias": 3},
+        {"meta": 350, "codigo": 14155, "dias": 7}
+      ]
+    },
+    {
+      "id": "0x29000065",
+      "activo": true,
+      "titulo": "TIEMPO DE JUEGO DE HOY - premios por cada meta",
+      "tipo": "minutos",
+      "metas": [
+        {"meta": 30, "codigo": 11004, "dias": 15},
+        {"meta": 60, "codigo": 9061, "dias": 7},
+        {"meta": 120, "codigo": 9059, "dias": 7},
+        {"meta": 150, "codigo": 10094, "dias": 7},
+        {"meta": 180, "codigo": 32001, "dias": 2},
+        {"meta": 200, "codigo": 0, "dias": 0}
+      ]
+    }
+  ]
+}
