@@ -10,10 +10,12 @@
  *   2. La ventana: barra de titulo (mover, minimizar), tamano pedido (800x600 por defecto), el juego no la
  *      vuelve a agrandar ni a poner encima de todo ni a minimizar, y no se pausa al perder el foco
  *      (para tener varias cuentas a la vez).
- *   3. "Pantalla virtual" para el codigo del JUEGO (no para Windows ni Direct3D): su ventana es una pantalla
- *      del tamano de su imagen que empieza en 0,0. Se traducen el cursor (GetCursorPos, SetCursorPos,
- *      ClipCursor, GetCursorInfo), los rectangulos de su ventana (GetWindowRect, GetClientRect,
- *      ScreenToClient, ClientToScreen, MapWindowPoints) y los mensajes del raton.
+ *   3. El raton: la pantalla se "estira" alrededor de la esquina del area de dibujo para que esa area mida
+ *      lo que la imagen del juego. El ejecutable esta empaquetado y salta la entrada de user32, asi que la
+ *      posicion del cursor y los mensajes del raton se escalan en win32u (NtUserGetCursorPos,
+ *      NtUserPeekMessage, NtUserGetMessage), por donde pasa todo; las cuentas de Windows (ScreenToClient...)
+ *      dan entonces la posicion correcta. En user32 quedan SetCursorPos, ClipCursor, GetCursorInfo y los
+ *      rectangulos de la ventana para el codigo que si pasa por ahi (CShell).
  *
  * Sin antitrampas, sin conexiones, sin hilos ni revisiones periodicas. Configuracion (la pone jugar.py en el
  * entorno de cada copia; si no, wolf_d3d9.ini junto al dll, seccion [Ventana]):
@@ -101,15 +103,11 @@ static volatile LONG g_ajustando;
 static int g_arrastrando;
 
 /* Funciones de verdad (antes de engancharlas). */
-static BOOL(WINAPI *r_GetCursorPos)(LPPOINT);
 static BOOL(WINAPI *r_SetCursorPos)(int, int);
 static BOOL(WINAPI *r_ClipCursor)(const RECT *);
 static BOOL(WINAPI *r_GetCursorInfo)(PCURSORINFO);
 static BOOL(WINAPI *r_GetWindowRect)(HWND, LPRECT);
 static BOOL(WINAPI *r_GetClientRect)(HWND, LPRECT);
-static BOOL(WINAPI *r_ScreenToClient)(HWND, LPPOINT);
-static BOOL(WINAPI *r_ClientToScreen)(HWND, LPPOINT);
-static int(WINAPI *r_MapWindowPoints)(HWND, HWND, LPPOINT, UINT);
 static BOOL(WINAPI *r_ShowWindow)(HWND, int);
 
 /* ¿Quien llama es el juego? (no Windows, ni Direct3D, ni este dll). Unos pocos modulos en cache. */
@@ -134,29 +132,26 @@ static int es_juego(void *dir)
 static POINT origen(void)
 {
     POINT c = {0, 0};
-    r_ClientToScreen(g_hwnd, &c);
+    ClientToScreen(g_hwnd, &c);
     return c;
 }
+/* La "pantalla del juego": la misma pantalla, pero estirada alrededor de la esquina del area de dibujo, para que
+ * esa area mida lo que la imagen del juego (1024x768) aunque la ventana mida 800x600. Asi las cuentas del propio
+ * Windows (ScreenToClient y compania, que el juego hace sin pasar por nosotros) dan la posicion correcta. */
 static void a_virtual(POINT *p)    /* pantalla de verdad -> pantalla del juego */
 {
     POINT c = origen();
-    p->x = MulDiv(p->x - c.x, g_bbw, g_cw);
-    p->y = MulDiv(p->y - c.y, g_bbh, g_ch);
+    p->x = c.x + MulDiv(p->x - c.x, g_bbw, g_cw);
+    p->y = c.y + MulDiv(p->y - c.y, g_bbh, g_ch);
 }
 static void a_real(POINT *p)       /* pantalla del juego -> pantalla de verdad */
 {
     POINT c = origen();
-    p->x = c.x + MulDiv(p->x, g_cw, g_bbw);
-    p->y = c.y + MulDiv(p->y, g_ch, g_bbh);
+    p->x = c.x + MulDiv(p->x - c.x, g_cw, g_bbw);
+    p->y = c.y + MulDiv(p->y - c.y, g_ch, g_bbh);
 }
 
 /* ------------------------------------------------------------------ ganchos de user32 */
-static BOOL WINAPI m_GetCursorPos(LPPOINT p)
-{
-    BOOL r = r_GetCursorPos(p);
-    if (r && p && DEL_JUEGO) a_virtual(p);
-    return r;
-}
 static BOOL WINAPI m_SetCursorPos(int x, int y)
 {
     if (DEL_JUEGO) {
@@ -170,14 +165,14 @@ static BOOL WINAPI m_SetCursorPos(int x, int y)
 static BOOL WINAPI m_ClipCursor(const RECT *r)
 {
     if (r && DEL_JUEGO) {
+        /* el juego encierra el raton en "su ventana" tal como la cree (el borde exterior, medido 15/12): se
+         * encierra en el area de dibujo de verdad */
         RECT c, cli;
-        POINT a = {r->left, r->top}, b = {r->right, r->bottom}, o;
+        POINT o;
         if (GetForegroundWindow() != g_hwnd) return r_ClipCursor(NULL);
-        a_real(&a); a_real(&b);
         o = origen();
         r_GetClientRect(g_hwnd, &cli);
-        c.left = max(a.x, o.x); c.top = max(a.y, o.y);
-        c.right = min(b.x, o.x + cli.right); c.bottom = min(b.y, o.y + cli.bottom);
+        c.left = o.x; c.top = o.y; c.right = o.x + cli.right; c.bottom = o.y + cli.bottom;
         return r_ClipCursor(&c);
     }
     return r_ClipCursor(r);
@@ -190,30 +185,17 @@ static BOOL WINAPI m_GetCursorInfo(PCURSORINFO ci)
 }
 static BOOL WINAPI m_GetWindowRect(HWND h, LPRECT r)
 {
-    if (h == g_hwnd && r && DEL_JUEGO) { SetRect(r, 0, 0, g_bbw, g_bbh); return TRUE; }
+    if (h == g_hwnd && r && DEL_JUEGO) {                /* sin marco, del tamano de la imagen */
+        POINT o = origen();
+        SetRect(r, o.x, o.y, o.x + g_bbw, o.y + g_bbh);
+        return TRUE;
+    }
     return r_GetWindowRect(h, r);
 }
 static BOOL WINAPI m_GetClientRect(HWND h, LPRECT r)
 {
     if (h == g_hwnd && r && DEL_JUEGO) { SetRect(r, 0, 0, g_bbw, g_bbh); return TRUE; }
     return r_GetClientRect(h, r);
-}
-static BOOL WINAPI m_ScreenToClient(HWND h, LPPOINT p)
-{
-    if (h == g_hwnd && DEL_JUEGO) return TRUE;          /* en la pantalla virtual, ventana = pantalla */
-    return r_ScreenToClient(h, p);
-}
-static BOOL WINAPI m_ClientToScreen(HWND h, LPPOINT p)
-{
-    if (h == g_hwnd && DEL_JUEGO) return TRUE;
-    return r_ClientToScreen(h, p);
-}
-static int WINAPI m_MapWindowPoints(HWND de, HWND a, LPPOINT p, UINT n)
-{
-    if (g_hwnd && (de == g_hwnd || a == g_hwnd) && (!de || !a || de == a || de == GetDesktopWindow()
-        || a == GetDesktopWindow()) && DEL_JUEGO)
-        return 0;
-    return r_MapWindowPoints(de, a, p, n);
 }
 static BOOL WINAPI m_ShowWindow(HWND h, int cmd)
 {
@@ -222,6 +204,7 @@ static BOOL WINAPI m_ShowWindow(HWND h, int cmd)
         return TRUE;                                    /* el juego no minimiza ni maximiza su ventana */
     return r_ShowWindow(h, cmd);
 }
+
 
 /* Engancha una funcion de user32: "mov edi,edi" con 5 bytes libres antes (parche en caliente) o
  * "jmp [puntero]" (se cambia el puntero). Medido en SysWOW64\user32.dll de Windows 11. */
@@ -254,6 +237,66 @@ static int enganchar(HMODULE u32, const char *nombre, void *nuestra, void **real
     return 0;
 }
 
+/* ------------------------------------------------------------------ la cola de mensajes
+ * Medido 15/12: el puntero del juego quedaba en la posicion real sin escalar (661,446 de 800x600 dibujado como
+ * si fuera de 1024x768). El ejecutable (empaquetado) saca los mensajes de la cola sin pasar por la entrada de
+ * user32 (los ganchos de PeekMessage no veian ni un WM_MOUSEMOVE), asi que se escala un paso mas abajo, en
+ * win32u, por donde pasa todo: el juego, y su ventana despues, ya reciben la posicion de la pantalla virtual. */
+typedef BOOL(WINAPI *NTCURSOR)(LPPOINT, DWORD);
+static NTCURSOR r_NtUserGetCursorPos;
+static BOOL WINAPI m_NtUserGetCursorPos(LPPOINT p, DWORD modo)
+{
+    BOOL r = r_NtUserGetCursorPos(p, modo);
+    if (r && p && g_hwnd && g_cw && g_ch) a_virtual(p);
+    return r;
+}
+typedef BOOL(WINAPI *NTPEEK)(LPMSG, HWND, UINT, UINT, UINT, UINT);
+typedef BOOL(WINAPI *NTGET)(LPMSG, HWND, UINT, UINT);
+static NTPEEK r_NtUserPeekMessage;
+static NTGET r_NtUserGetMessage;
+
+static void escalar(MSG *m)
+{
+    if (!m || !g_hwnd || m->hwnd != g_hwnd || !g_cw || !g_ch) return;
+    if (m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST && m->message != WM_MOUSEWHEEL &&
+        m->message != WM_MOUSEHWHEEL) {
+        int x = (short)LOWORD(m->lParam), y = (short)HIWORD(m->lParam);
+        m->lParam = MAKELPARAM((WORD)MulDiv(x, g_bbw, g_cw), (WORD)MulDiv(y, g_bbh, g_ch));
+    }
+    a_virtual(&m->pt);
+}
+static BOOL WINAPI m_NtUserPeekMessage(LPMSG m, HWND h, UINT a, UINT b, UINT q, UINT u)
+{
+    BOOL r = r_NtUserPeekMessage(m, h, a, b, q, u);
+    if (r) escalar(m);                                  /* cada llamada llena un MSG nuevo: nunca dos veces */
+    return r;
+}
+static BOOL WINAPI m_NtUserGetMessage(LPMSG m, HWND h, UINT a, UINT b)
+{
+    BOOL r = r_NtUserGetMessage(m, h, a, b);
+    if (r > 0) escalar(m);
+    return r;
+}
+
+/* Las de win32u son "mov eax,n / mov edx,dir / call edx / ret k" (15 bytes, medido en SysWOW64 de Windows 11):
+ * se copian enteras a memoria propia (esa copia es la de verdad) y la entrada salta a la nuestra. */
+static int enganchar_stub(HMODULE mod, const char *nombre, void *nuestra, void **real)
+{
+    BYTE *p = (BYTE *)GetProcAddress(mod, nombre), *copia;
+    DWORD v;
+    if (!p || p[0] != 0xB8 || p[5] != 0xBA || p[10] != 0xFF || p[11] != 0xD2 || p[12] != 0xC2) return 0;
+    copia = (BYTE *)VirtualAlloc(NULL, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!copia) return 0;
+    memcpy(copia, p, 15);
+    if (!VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &v)) return 0;
+    *real = copia;
+    p[0] = 0xE9;
+    *(DWORD *)(p + 1) = (DWORD)((BYTE *)nuestra - (p + 5));
+    VirtualProtect(p, 5, v, &v);
+    FlushInstructionCache(GetCurrentProcess(), p, 5);
+    return 1;
+}
+
 static void enganchar_todo(void)
 {
     static int hecho;
@@ -262,21 +305,24 @@ static void enganchar_todo(void)
     if (hecho || !u) return;
     hecho = 1;
 #define E(f) n += enganchar(u, #f, (void *)m_##f, (void **)&r_##f) ? 1 : (apuntar("no se pudo enganchar %s", #f), 0)
-    E(GetCursorPos); E(SetCursorPos); E(ClipCursor); E(GetCursorInfo); E(GetWindowRect); E(GetClientRect);
-    E(ScreenToClient); E(ClientToScreen); E(MapWindowPoints); E(ShowWindow);
+    E(SetCursorPos); E(ClipCursor); E(GetCursorInfo); E(GetWindowRect); E(GetClientRect); E(ShowWindow);
+    {
+        HMODULE w = GetModuleHandleW(L"win32u.dll");
+        int a = w && enganchar_stub(w, "NtUserPeekMessage", (void *)m_NtUserPeekMessage, (void **)&r_NtUserPeekMessage);
+        int b = w && enganchar_stub(w, "NtUserGetMessage", (void *)m_NtUserGetMessage, (void **)&r_NtUserGetMessage);
+        int c = w && enganchar_stub(w, "NtUserGetCursorPos", (void *)m_NtUserGetCursorPos, (void **)&r_NtUserGetCursorPos);
+        n += a + b + c;
+        if (!a || !b || !c) apuntar("no se pudo enganchar win32u (%d %d %d)", a, b, c);
+    }
 #undef E
     /* Las que no se pudieron enganchar se llaman directo. */
-    if (!r_GetCursorPos) r_GetCursorPos = GetCursorPos;
     if (!r_SetCursorPos) r_SetCursorPos = SetCursorPos;
     if (!r_ClipCursor) r_ClipCursor = ClipCursor;
     if (!r_GetCursorInfo) r_GetCursorInfo = GetCursorInfo;
     if (!r_GetWindowRect) r_GetWindowRect = GetWindowRect;
     if (!r_GetClientRect) r_GetClientRect = GetClientRect;
-    if (!r_ScreenToClient) r_ScreenToClient = ScreenToClient;
-    if (!r_ClientToScreen) r_ClientToScreen = ClientToScreen;
-    if (!r_MapWindowPoints) r_MapWindowPoints = MapWindowPoints;
     if (!r_ShowWindow) r_ShowWindow = ShowWindow;
-    apuntar("raton y ventana: %d de 10 funciones enganchadas", n);
+    apuntar("raton y ventana: %d de 9 funciones enganchadas", n);
 }
 
 /* ------------------------------------------------------------------ la ventana */
@@ -340,11 +386,6 @@ static LRESULT CALLBACK nuestra_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_ACTIVATEAPP:
         if (!wp && cfg.siempre_activo) return 0;        /* sin el foco sigue andando (varias cuentas) */
         break;
-    default:
-        if (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_MOUSEWHEEL && m != WM_MOUSEHWHEEL && g_cw && g_ch) {
-            int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
-            lp = MAKELPARAM((WORD)MulDiv(x, g_bbw, g_cw), (WORD)MulDiv(y, g_bbh, g_ch));
-        }
     }
     return CallWindowProcW(g_proc, h, m, wp, lp);
 }

@@ -20,7 +20,7 @@ sin conexiones a ninguna web, sin hilos ni revisiones periódicas.
 | Varias copias a la vez | Cada una crea su video sin pelear la pantalla | ✅ medido (2 copias) |
 | Marco, tamaño y lugar | Barra de título (mover, minimizar); el juego no puede agrandarla, ponerla encima de todo ni minimizarla | ✅ medido |
 | Sigue andando sin el foco | Ignora el "perdiste el foco" (`WM_ACTIVATEAPP`) | ⬜ ver jugando |
-| Ratón ("pantalla virtual") | Solo para el código del juego: cursor, rectángulos de su ventana y mensajes del ratón traducidos a 1024×768 desde 0,0 (10 funciones de user32 enganchadas en caliente) | ⬜ ver jugando |
+| Ratón | La pantalla se "estira" alrededor de la esquina del área de dibujo para que mida lo que la imagen (1024×768). El ejecutable está empaquetado y se salta la entrada de user32, así que el cursor y los mensajes del ratón se escalan en win32u (`NtUserGetCursorPos`, `NtUserPeekMessage`, `NtUserGetMessage`); en user32 quedan `SetCursorPos`, `ClipCursor`, `GetCursorInfo` y los rectángulos de la ventana | ✅ visto en el lobby (2 ventanas, también la de la derecha) |
 
 ## Configuración
 
