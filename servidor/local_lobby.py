@@ -1629,6 +1629,10 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                     if op == (0x13, 0x0e):                     # CHAT
                         b = cuerpo(wire)
                         texto = b[7:7 + b[6]].decode('utf-16-le', 'ignore').strip() if len(b) > 7 else ''
+                        if texto[:1] in ('/', '!') and ctx() is not None and any(
+                                m.comando(ctx(), texto) for m in MODULOS if hasattr(m, 'comando')):
+                            emit({'t': time.time(), 'ev': 'comando', 'cid': cid, 'texto': texto})
+                            continue
                         if texto[:1] in ('/', '!') and cuentas_db.niveles_activos() and user['name']:
                             r = comando_prueba(user['name'], texto)
                             if r:

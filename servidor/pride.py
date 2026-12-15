@@ -522,6 +522,20 @@ def h_submaster(ctx, body):                          # 1a/30 [u8 1 dar / 0 quita
     ctx.push(0x17, 0x1f, lista)                      # VERIFICADO: la lista refrescada va al que actua
     _ev(ctx, ev='submaster', cuenta=uid, dar=dar)
 
+def comando(ctx, texto):
+    """!submaster ID / !quitarsub ID en el chat: el boton para nombrar SUB-MASTER es del d3d9.dll del Veterano, que
+    en local no se usa. Llama al mismo manejador que 1a/30. True si era un comando."""
+    partes = texto.split()
+    cmd = partes[0][1:].lower() if partes and partes[0][:1] in ('!', '/') else ''
+    if cmd not in ('submaster', 'quitarsub'):
+        return False
+    if len(partes) != 2 or not 1 <= len(partes[1].encode('latin1', 'ignore')) <= 51:
+        _aviso(ctx, 'Pride: !submaster CUENTA (nombrar) o !quitarsub CUENTA (quitar).')
+    else:
+        uid = partes[1].encode('latin1', 'ignore')
+        h_submaster(ctx, bytes([1 if cmd == 'submaster' else 0, len(uid)]) + uid)
+    return True
+
 def h_conectados(ctx, body):                         # 17/40
     on = {n.lower() for n in (ctx.conectados() if ctx.conectados else [ctx.nombre])}
     with _con(ctx) as con:

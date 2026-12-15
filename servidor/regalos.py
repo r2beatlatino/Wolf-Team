@@ -322,6 +322,34 @@ def h_desechar(ctx, body):           # 1a/22 [n][n x id u32] -> sin respuesta di
     _log(ctx, f'desechados {k}/{len(gids)} regalos')
 
 
+AYUDA = ('Regalos: !reclamar (todos), !reclamar 1 3 (solo esos), !desechar 2 (tira ese). '
+         'El numero es el lugar en la caja: de izquierda a derecha y de arriba abajo.')
+
+
+def comando(ctx, texto):
+    """!reclamar [n...] / !desechar n... en el chat. RECLAMAR PAGINA / MARCADOS y DESECHAR MARCADOS no son del
+    juego: los atiende el d3d9.dll del Veterano, que en local no se usa (documentacion/d3d9_del_veterano.md), asi
+    que el cliente nunca manda 1a/20 ni 1a/22. Esto llama a los mismos manejadores. True si era un comando."""
+    partes = texto.split()
+    cmd = partes[0][1:].lower() if partes and partes[0][:1] in ('!', '/') else ''
+    if cmd not in ('reclamar', 'desechar', 'regalos'):
+        return False
+    with ctx.lock:
+        ids = [r['gift_id'] for r in pendientes(ctx.con, ctx.nombre)]      # el mismo orden que la caja (1a/03)
+    nums = partes[1:]
+    if cmd == 'regalos' or (cmd == 'desechar' and not nums):               # desechar nunca va sin decir cual
+        ctx.aviso(AYUDA)
+    elif not ids:
+        ctx.aviso('No tienes regalos pendientes.')
+    elif not all(n.isdecimal() and 1 <= int(n) <= len(ids) for n in nums):
+        ctx.aviso(f'Numero no valido: tienes {len(ids)} regalo(s), del 1 al {len(ids)}.')
+    else:
+        elegidos = list(dict.fromkeys(ids[int(n) - 1] for n in nums)) if nums else ids
+        h = h_aceptar_varios if cmd == 'reclamar' else h_desechar
+        h(ctx, bytes([len(elegidos)]) + b''.join(struct.pack('<I', g) for g in elegidos))
+    return True
+
+
 OPS = {
     (0x1a, 0x0e): h_resumen,
     (0x1a, 0x0c): h_resumen2,
