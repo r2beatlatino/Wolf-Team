@@ -33,7 +33,7 @@ Programado contra grabaciones reales, pero **nadie lo jugó todavía** en el ser
 | Destrucción (bomba, desactivar, cambio de lado) | 2–4 cuentas | 🟡 |
 | Ice Hold (congelar, revivir, entrar tarde congelado) | 3–4 cuentas | 🟡 |
 | Cacería de Wolf: aviso con menos de 4 Listos | 3 cuentas | 🟡 |
-| Observador | 1 cuenta entra como observador | 🟡 |
+| Observador | Entra desde la lista de salas, mira la partida y vuelve a la sala al terminar (esto último, falta verlo jugando) | 🟡 |
 | Reglas de sala en el título ([SE], [R10-30]) | Sala con etiqueta y una cuenta fuera de rango | 🟡 |
 | Mensajería: conectar, agregar, chat privado, borrar | 2 cuentas | 🟡 (arreglada el 15/12; prueba automática ✅, falta verla en el juego) |
 | Pride: administración (expulsar, sub-master) | 2–3 cuentas | 🟡 |
@@ -61,7 +61,8 @@ tienen datos personales y no se pueden repartir, así que **cada uno de estos pe
 | 15/20 | Al cambiar de pantalla (siempre ceros en lo grabado) | ❌ se copia de la grabación |
 | 16/00, 16/70, 16/ac | Lista de salas y canal | ❌ se copia de la grabación |
 | 16/0c (crear sala), 13/12, 14/50 | Crear sala y otros | ❌ se copia de la grabación |
-| 15/22, 16/08, 16/78, 13/6e | Sin respuesta (revisar si el real contesta) | ⬜ |
+| 15/22 (invitar) y 16/08 (inicio rápido) | Contestados como el real | ✅ |
+| 16/78, 13/6e | Sin respuesta (el real tampoco aparece contestando 16/78) | ⬜ |
 | Broker (puerto 39701) | Primer paso del login | ❌ responde con lo grabado, en orden |
 | Prueba: arrancar el servidor **sin ninguna carpeta `proxy-game-*`** y jugar | — | ❌ |
 
@@ -73,7 +74,7 @@ Hay que decidir qué es **imprescindible** para lanzar y qué puede venir despu�
 
 | Qué | ¿Imprescindible? | Cómo se consigue | Estado |
 |---|---|---|---|
-| Invitar a sala | Sí | Grabar en el online | ❌ |
+| Invitar a sala | Sí | Programado y probado en el juego (15/12) | ✅ |
 | Votación para expulsar | Sí | Grabar | ❌ |
 | Ranking general y personal | Sí | Grabar | ❌ |
 | Cacería de Wolf jugada (4 o más) | Sí (es uno de los 6 modos) | Grabar con 4 personas | ❌ |

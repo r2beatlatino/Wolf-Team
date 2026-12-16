@@ -26,6 +26,7 @@ import ctypes as C
 import ctypes.wintypes as W
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -209,6 +210,41 @@ def preparar_dll(juego):
         return f'No se pudo preparar el d3d9.dll ({e.strerror}; ¿un juego abierto con el dll viejo?).'
 
 
+# Botones de la caja de regalos que programaba el dll del Veterano (RECLAMAR PAGINA, RECLAMAR MARCADOS, DESECHAR
+# MARCADOS y sus casillas). Sin ese dll no hacen nada, asi que se quitan; queda reclamar de a uno.
+REGALOS = os.path.join('Img', 'wt_interface', 'attributes', 'interface', 'giftbox.txt')
+REGALOS_FUERA = ('PageUseButton', 'MarkedUseButton', 'MarkedDiscardButton', 'GiftCheck')
+
+
+def sin_botones(texto):
+    """El archivo de la ventana sin los bloques [Start]...[End] de REGALOS_FUERA."""
+    def queda(m):
+        n = re.search(r'^\s*Name\s+"([^"]*)"', m.group(0), re.M)
+        return '' if n and n.group(1) in REGALOS_FUERA else m.group(0)
+    return re.sub(r'\[Start\].*?\[End\][^\n]*\n?', queda, texto, flags=re.S)
+
+
+def preparar_regalos(juego):
+    """Quita los botones de arriba SOLO en el cliente local; el original queda en giftbox.txt.veterano."""
+    p = os.path.join(juego, REGALOS)
+    try:
+        with open(p, 'rb') as f:
+            actual = f.read()
+        texto = actual.decode('utf-16')
+        nuevo = sin_botones(texto)
+        if nuevo == texto:
+            return ''
+        with open(p + '.veterano', 'wb') as f:             # si el lanzador lo volvio a bajar, queda el nuevo
+            f.write(actual)
+        with open(p, 'wb') as f:
+            f.write(b'\xff\xfe' + nuevo.encode('utf-16-le'))
+        return ''
+    except FileNotFoundError:
+        return ''                                          # otro cliente, sin esa ventana
+    except (OSError, UnicodeError) as e:
+        return f'No se pudo acomodar la caja de regalos ({e}).'
+
+
 def ventana_de(pid):
     """La ventana principal del juego (clase 'Softnyx') del proceso `pid`, o None."""
     res = []
@@ -342,7 +378,7 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     abiertos = juegos_abiertos()
     for pid in abiertos:                               # por si alguna copia se abrio por otro lado
         cerrar_mutex(pid)
-    problema = preparar_dll(juego)
+    problema = preparar_dll(juego) or preparar_regalos(juego)
     if problema:
         aviso(problema)
     numero = hueco_libre(cfg, abiertos)

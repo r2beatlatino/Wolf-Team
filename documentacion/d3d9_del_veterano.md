@@ -52,7 +52,7 @@ Estado: 🔧 mejora o arreglo de juego · 🎮 cambio de reglas o de equilibrio 
 ## Interfaz
 | Qué hace | Opción | Tipo | Estado |
 |---|---|---|---|
-| **Caja de regalos**: casillas para marcar, RECLAMAR PÁGINA, RECLAMAR MARCADOS, DESECHAR | `[Regalos] Activo` | 🔧 | 🟡 sin ese dll los botones se ven pero no hacen nada (el juego no manda 1a/20 ni 1a/22, medido el 15/12). En su lugar, en el chat: `!reclamar`, `!reclamar 1 3`, `!desechar 2` |
+| **Caja de regalos**: casillas para marcar, RECLAMAR PÁGINA, RECLAMAR MARCADOS, DESECHAR | `[Regalos] Activo` | 🔧 | ✅ sin ese dll no hacen nada: `jugar.py` los quita del cliente local (el original queda en `giftbox.txt.veterano`) y se reclama de a uno, o por el chat con `!reclamar`, `!reclamar 1 3`, `!desechar 2` |
 | **Abrir 10EA**: abrir varias cajas iguales de una vez (ventana "uso múltiple de ítems") | `[Regalos] Activo` | 🔧 | ⬜ |
 | **Ruleta**: nombres completos en la lista de ganadores | — | 🔧 | ⬜ |
 | **Pride**: botón para nombrar SUB-MASTER (hasta 3) | — | 🔧 | 🟡 lo pide con 1a/30 (programado). En local, en el chat: `!submaster CUENTA` y `!quitarsub CUENTA` |
