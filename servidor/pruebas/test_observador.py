@@ -94,7 +94,19 @@ async def main():
     await B.send(msg(0x16, 0x3c, bytes([1]) + bytes(15))); await B.rd(); await A.rd()   # Listo (sin Listo no entra)
     await A.send(msg(0x16, 0x18, b'')); ra = await A.rd()
     chk(0xa3 not in [x[0] for x in get(ra, 0x16, 0x19)] and bool(get(ra, 0x16, 0x17)), 'con un rival de verdad si empieza (16/17 y 16/19 con ceros)')
-    for c in (A, B):
+    # Un observador mira esa partida, el rival se va y la partida termina: los dos tienen que volver a la sala
+    O = Cli(*await asyncio.open_connection('127.0.0.1', 39802)); await O.send(loginB); await O.rd()
+    await O.send(poll); await O.rd()
+    await O.send(msg(0x16, 0x06, bytes([1, 0, 0, 2]) + bytes(12))); await O.rd()
+    await O.send(msg(0x16, 0x1c, b'')); await O.rd(); await O.send(msg(0x16, 0x22, b'')); await O.rd()
+    await A.rd(); await B.send(msg(0x16, 0x0a, bytes(16))); await B.rd()
+    ro = await O.rd()
+    chk(bool(get(ro, 0x16, 0x27)), 'el observador ve el final de la partida (16/27)')
+    chk(not get(ro, 0x16, 0x1b), 'los resultados no llegan antes de tiempo')
+    ro = await O.rd(11)
+    chk(len(get(ro, 0x16, 0x1b)) == 1, 'a los 10 s el observador recibe la vuelta a la sala (16/1b), sin pedirla',
+        [f'{x[0]:02x}/{x[1]:02x}' for x in ro])
+    for c in (A, B, O):
         c.w.close()
     srv.close(); await srv.wait_closed()
 

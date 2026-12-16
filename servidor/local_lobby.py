@@ -1092,6 +1092,40 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         t = u.get('room')
         return (t, rooms[t]) if t in rooms else (None, None)
 
+    def programar_volver(rm):
+        """Fin de partida: a los 10 s todos reciben resultados y vuelven a la sala (una sola vez por partida).
+        El observador tambien: el juego no pide resultados si solo mira, y sin el 16/1b se quedaba en el mapa (15/12).
+        En la unica grabacion de un observador el real tampoco se lo mando y tuvo que salir a mano: aca se mejora."""
+        if rm.get('volver_prog'):
+            return
+        rm['volver_prog'] = True
+
+        def _volver():                            # ~10 s despues: todos a la sala
+            rm['jugando'] = False; rm['fin_at'] = None
+            aviso_estado(rm, False)            # en la lista: "esperando" (16/2b)
+            part = rm.get('part') or {}
+            for oc in list(rm.get('members', {})):
+                if oc not in conns:
+                    continue
+                if part and not es_obs(rm, oc) and (oc not in part or part[oc].get('abandono')):
+                    continue   # el que abandono (y volvio a entrar) no recibe resultados
+                p = conns[oc]['push']
+                ro = (rm.get('resultados') or {}).get(rm['members'][oc])
+                p(0x00, 0x13, 0x67, bytes(16))
+                if ro:
+                    p(0x00, 0x16, 0x1b, cuentas_db.make_result1b(
+                        _MATCH_RES1B, ro['despues'], ro['puntos'], ro['duracion']))
+                    p(0x00, 0x16, 0x33, cuentas_db.make_result33(
+                        ro['despues'], ro['exp'], ro['puntos'], ro['duracion'], final=True))
+                else:
+                    p(0x00, 0x16, 0x1b, _MATCH_RES1B)
+                    p(0x00, 0x16, 0x33, _MATCH_RES33_FIN)
+                if rm.get('motivo') == 'abandono':
+                    # Real (grabacion PERFILES 03:00:44): el rival se fue -> partida no valida.
+                    p(0x00, 0x13, 0x0f, make_system_notice(AVISO_ABANDONO))
+
+        asyncio.get_event_loop().call_later(10.0, _volver)
+
     def terminar_partida(tit, rm, motivo):
         """Fin de partida (una sola vez): a todos 16/27 con el marcador. El servidor real lo
         manda solo, sin peticion del cliente, al acabarse el tiempo, al llegar a los puntos o
@@ -1125,6 +1159,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             a_todos(rm, 0x16, 0x27, make_end_body(sc.get(1, 0), sc.get(2, 0), rm['ganador']))
         emit({'t': time.time(), 'ev': 'partida_fin_' + motivo, 'sala': tit, 'marcador': dict(sc)})
         guardar_resultados(tit, rm, motivo)
+        if rm.get('observadores'):
+            programar_volver(rm)          # si ya no queda nadie jugando, nadie manda 16/32
 
     def fin_de_tiempo(tit, rm):
         """Se acabo el tiempo. Si van EMPATADOS la partida NO termina: el reloj queda en cero
@@ -1983,32 +2019,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             push(0x00, 0x16, 0x33, cuentas_db.make_result33(c0))
                         else:
                             push(0x00, 0x16, 0x33, _MATCH_RES33)
-                        def _volver(rm=rm):                    # ~10 s despues: todos a la sala
-                            rm['jugando'] = False; rm['fin_at'] = None
-                            aviso_estado(rm, False)            # en la lista: "esperando" (16/2b)
-                            part = rm.get('part') or {}
-                            for oc in list(rm.get('members', {})):
-                                if oc not in conns:
-                                    continue
-                                if part and (oc not in part or part[oc].get('abandono')):
-                                    continue   # el que abandono (y volvio a entrar) no recibe resultados
-                                p = conns[oc]['push']
-                                ro = (rm.get('resultados') or {}).get(rm['members'][oc])
-                                p(0x00, 0x13, 0x67, bytes(16))
-                                if ro:
-                                    p(0x00, 0x16, 0x1b, cuentas_db.make_result1b(
-                                        _MATCH_RES1B, ro['despues'], ro['puntos'], ro['duracion']))
-                                    p(0x00, 0x16, 0x33, cuentas_db.make_result33(
-                                        ro['despues'], ro['exp'], ro['puntos'], ro['duracion'], final=True))
-                                else:
-                                    p(0x00, 0x16, 0x1b, _MATCH_RES1B)
-                                    p(0x00, 0x16, 0x33, _MATCH_RES33_FIN)
-                                if rm.get('motivo') == 'abandono':
-                                    # Real (grabacion PERFILES 03:00:44): el rival se fue -> partida no valida.
-                                    p(0x00, 0x13, 0x0f, make_system_notice(AVISO_ABANDONO))
-                        if not rm.get('volver_prog'):          # UNA sola vez por sala (cada juego manda 16/32)
-                            rm['volver_prog'] = True
-                            asyncio.get_event_loop().call_later(10.0, _volver)
+                        programar_volver(rm)                   # una sola vez por sala (cada juego manda 16/32)
                         emit({'t': time.time(), 'ev': 'partida_fin', 'cid': cid})
                         continue
 
