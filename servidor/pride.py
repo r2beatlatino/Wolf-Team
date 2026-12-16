@@ -714,9 +714,20 @@ def h_buscar_jugador(ctx, body):                     # 13/1c
     on = {n.lower(): n for n in (ctx.conectados() if ctx.conectados else [])}
     real = (c['nombre'] if c else None) or on.get(nick.lower())
     visto = (c.get('apodo') if c else None) or real
+    ya_amigo = False
+    if real:
+        with _con(ctx) as con:
+            try:
+                ya_amigo = con.execute('SELECT 1 FROM amigos WHERE cuenta=? COLLATE NOCASE AND amigo=? COLLATE NOCASE',
+                                       (ctx.nombre, real)).fetchone() is not None
+            except sqlite3.OperationalError:            # la tabla la crea el servicio de amigos
+                pass
     # Encontrado: VERIFICADO. 13/1d = 00 [Lu nombre que se ve][La cuenta] (real PERFILES 02:26:35:
     # "ApodoA01" -> ApodoA01 / CuentaA01). No encontrado: SUPUESTO [01].
     ctx.push(0x13, 0x1d, _pad(b'\0' + Lu(visto) + La(real)) if real else _pad(b'\x01'))
+    if ya_amigo:
+        # El juego solo busca asi al AGREGAR (los susurros no pasan por aqui) y, si ya es amigo, no dice nada.
+        _aviso(ctx, f'{visto} ya está en tu lista de amigos.')
 
 
 OPS = {

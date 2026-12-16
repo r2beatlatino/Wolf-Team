@@ -204,6 +204,13 @@ def test_pride():
     check('17/40 -> 17/41 (GUION)', run(A, 0x17, 0x40) == [('17/41', '0002094375656e7461413031094375656e746142303200000000000000000000')])
     r = run(A, 0x13, 0x1c, bytes.fromhex('124300750065006e007400610042003000320000000000000000000000000000'))
     check('13/1c -> 13/1d (GUION)', r == [('13/1d', '00124300750065006e0074006100420030003200094375656e74614230320000')], r)
+    avisos = []; A.aviso = avisos.append
+    busca = lambda: run(A, 0x13, 0x1c, bytes.fromhex('124300750065006e007400610042003000320000000000000000000000000000'))
+    con.execute('DELETE FROM amigos WHERE cuenta=? AND amigo=?', ('CuentaA01', 'CuentaB02')); busca()
+    check('agregar a quien no es amigo: sin aviso', avisos == [], avisos)
+    con.execute('INSERT INTO amigos (cuenta, amigo, creado) VALUES (?,?,?)', ('CuentaA01', 'CuentaB02', 0)); r = busca()
+    check('agregar a quien ya es amigo: aviso (y 13/1d igual)', len(avisos) == 1 and 'ya está en tu lista' in avisos[0] and r[0][0] == '13/1d', avisos)
+    con.execute('DELETE FROM amigos WHERE cuenta=? AND amigo=?', ('CuentaA01', 'CuentaB02')); A.aviso = lambda t: None
     check('pride.de miembro', pride.de(con, 'CuentaB02')['rango'] == 0 and pride.de(con, 'CuentaB02')['nombre'] == 'FULL')
     r = run(A, 0x17, 0x02)
     fecha = time.strftime('%Y%m%d', time.gmtime())

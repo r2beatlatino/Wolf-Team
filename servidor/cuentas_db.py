@@ -162,6 +162,15 @@ def exp_por_partida(kills, resultado, duracion):
     return 20 * (max(0, int(duracion)) // 60) + 20 * max(0, kills) + (100 if resultado == 'victoria' else 0)
 
 
+def _bonificacion(con, nombre):
+    """EX-Items (GP Plus, Gold Plus, Penalty Zero...). Sin tablas de inventario: nada extra."""
+    import inventario
+    try:
+        return inventario.bonificacion(con, nombre)
+    except sqlite3.OperationalError:
+        return 0, 0, False
+
+
 def abrir(path):
     """Conexion a la base comun, sin bloqueos colgados (en el juego hubo 'database is locked':
     una escritura quedo abierta y el servidor principal y el de amigos se trabaron):
@@ -249,6 +258,7 @@ class Cuentas:
         devuelve {nombre: {'antes': cuenta, 'despues': cuenta, 'exp', 'puntos', 'duracion'}}."""
         duracion = max(0, int(round(fin - inicio))) if inicio else 0
         antes = {j['nombre']: self.cuenta(j['nombre']) for j in jugadores}
+        ganado = {}
         with self._lock:
             cur = self.db.execute('INSERT INTO partidas (sala, inicio, fin, duracion, motivo, puntos_rojo, puntos_azul) '
                                   'VALUES (?,?,?,?,?,?,?)', (sala, inicio, fin, duracion, motivo,
@@ -256,7 +266,9 @@ class Cuentas:
             pid = cur.lastrowid
             for j in jugadores:
                 exp = exp_por_partida(j['kills'], j['resultado'], duracion)
-                pts = 2 * exp
+                mas_gp, mas_oro, sin_castigo = _bonificacion(self.db, j['nombre'])
+                exp, pts = exp * (100 + mas_oro) // 100, 2 * exp * (100 + mas_gp) // 100
+                ganado[j['nombre']] = exp, pts
                 self.db.execute('INSERT INTO partida_jugadores VALUES (?,?,?,?,?,?,?,?)',
                                 (pid, j['nombre'], j['equipo'], j['kills'], j['muertes'], j['resultado'], exp, pts))
                 self.db.execute(
@@ -264,14 +276,14 @@ class Cuentas:
                     'partidas=partidas+1, victorias=victorias+?, derrotas=derrotas+?, empates=empates+? '
                     'WHERE nombre=?',
                     (exp, pts, j['kills'], j['muertes'], int(j['resultado'] == 'victoria'),   # 'invalida': ni victoria ni derrota
-                     int(j['resultado'] in ('derrota', 'abandono')), int(j['resultado'] == 'empate'), j['nombre']))
+                     int(j['resultado'] == 'derrota' or (j['resultado'] == 'abandono' and not sin_castigo)), int(j['resultado'] == 'empate'), j['nombre']))
                 self._ajustar_niveles(j['nombre'])          # sube de nivel con la experiencia ganada
             self.db.commit()
         out = {}
         for j in jugadores:
-            exp = exp_por_partida(j['kills'], j['resultado'], duracion)
+            exp, pts = ganado[j['nombre']]
             out[j['nombre']] = {'antes': antes[j['nombre']], 'despues': self.cuenta(j['nombre']),
-                                'exp': exp, 'puntos': 2 * exp, 'duracion': duracion}
+                                'exp': exp, 'puntos': pts, 'duracion': duracion}
         return out
 
     def poner_experiencia(self, nombre, exp):

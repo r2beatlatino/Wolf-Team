@@ -21,7 +21,8 @@ programar · ❌ ni grabado ni programado. Las reglas de cada modo: [modos_y_ran
 | Eventos del día: lista y detalle (13/64 → 13/65, 13/6c → 13/6d), eventos.py + eventos.json | 🟡 programado (igual a la grabación); falta verlo en el juego y cómo se entrega el premio |
 | Botín de evento, promociones (looteventdlg, wolfpromotiondialog) | ❌ |
 | Cupones (wolfcouponsystem) | ➖ no aparece en el Veterano online (usuario, 21/11) |
-| Campamentos / facciones con donaciones y ranking (wolfcamp*) | ❌ |
+| Campamentos / facciones con donaciones y ranking (wolfcamp*), faccion.py + faccion.json | 🟡 programado leyendo el cliente: el oficial no contesta 13/84, allí tampoco se abre |
+| Retos y emblemas (13/4c, 13/52, 13/58, 13/4e), retos.py + retos.json | 🟡 igual a lo grabado; contados: headshot, bomba y caja |
 | Escuelas / academias (schoolsearch, schoolbutton) | ❌ |
 | Notas, publicidad, web (memotext, advertisementmessage, webpopup, snspopup) | ❌ (no imprescindible) |
 

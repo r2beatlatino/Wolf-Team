@@ -21,7 +21,7 @@ import importlib
 # OPS = {(b2,b1): handler(ctx, body)} y opcionalmente al_login(ctx) / crear_tablas(con).
 # Si un modulo falta o falla al cargar, el servidor sigue como antes (respuestas grabadas).
 MODULOS = []
-for _nm in ('inventario', 'regalos', 'pride', 'usar_items', 'eventos', 'ruleta'):
+for _nm in ('inventario', 'regalos', 'pride', 'usar_items', 'eventos', 'ruleta', 'retos', 'faccion'):
     try:
         MODULOS.append(importlib.import_module(_nm))
     except Exception as _e:          # no existe todavia o tiene un error: se avisa y se sigue
@@ -603,6 +603,17 @@ def _name_field(nm):
 # El 15/03 tambien lleva los digitos tras el nombre del pride (leido del cliente: cshell+0x224c40): sin ellos, quien
 # no es de ese pride no puede dibujarla.
 _PRIDE_DE = None
+# EQUIPO que se ve en la sala y en la partida (ropa, garras y personajes): inventario.equipo_en_sala(cuenta) o None.
+_EQUIPO_DE = None
+_EQUIPO_BASICO = bytes(32) + bytes.fromhex('02367536750235753575')
+
+def _con_equipo(stats, nm):
+    """`stats` (plantilla de 16/05 o 16/07) con el equipo de la cuenta en lugar del basico."""
+    try:
+        e = _EQUIPO_DE(nm) if (_EQUIPO_DE and nm) else None
+    except Exception:
+        e = None
+    return stats.replace(_EQUIPO_BASICO, e, 1) if e else stats
 
 def _pride_de(nm):
     try:
@@ -733,7 +744,8 @@ def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None
     for k, (nm, pid, team, pos) in enumerate(players):
         st = bytearray(_put_udp(_PLAYER_STATS73, udps[k]))   # direccion UDP de ESTE jugador
         st[68] = (idxs[k + 1] & 0xff) if k + 1 < len(players) else 0x42
-        body += _slot_block(team, pos, pid, _nivel(nm), _marca_num(nm)) + _name_field(nm) + _pride_sala(nm) + bytes(st[2:])
+        body += _slot_block(team, pos, pid, _nivel(nm), _marca_num(nm)) + _name_field(nm) + _pride_sala(nm) \
+            + _con_equipo(bytes(st[2:]), nm)
     while len(body) % 16:
         body += b'\x00'
     return body
@@ -790,7 +802,7 @@ def make_room_info_body(name, pid=None, team=None, pos=None, index=None, udp=Non
     if observador:                       # real GRABADOR 15:49:15: numero 0x10, equipo 0, pos ff, [16] = 10
         hdr[16] = 0x10
     out = (bytes(hdr) + bytes([len(a)]) + a + bytes([len(u)]) + u + _pride_sala(name)
-           + _put_udp(_RINFO_STATS72, udp)[2:])
+           + _con_equipo(bytes(_put_udp(_RINFO_STATS72, udp)[2:]), name))
     while len(out) % 16:
         out += b'\x00'
     return out
@@ -890,7 +902,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         except Exception as _e:
             emit({'t': time.time(), 'ev': 'modulo_ERROR', 'modulo': _m.__name__, 'error': repr(_e)})
 
-    global _PRIDE_DE, _VISIBLE, _NIVEL
+    global _PRIDE_DE, _VISIBLE, _NIVEL, _EQUIPO_DE
 
     def _NIVEL(nm):
         with db._lock:
@@ -901,6 +913,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         def _VISIBLE(nm, _uim=_uim):
             with db._lock:
                 return _uim.visible(db.db, nm)
+    _inv = next((m for m in MODULOS if m.__name__ == 'inventario'), None)
+    if _inv is not None:
+        def _EQUIPO_DE(nm, _inv=_inv):
+            with db._lock:
+                return _inv.equipo_en_sala(db.db, nm)
     _prm = next((m for m in MODULOS if m.__name__ == 'pride'), None)
     if _prm is not None and hasattr(_prm, 'de'):
         def _PRIDE_DE(nm, _prm=_prm):
@@ -915,6 +932,32 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         with db._lock:
             p = _prm.de(db.db, nombre)
             return {nombre} | ({m['cuenta'] for m in _prm._miembros(db.db, p['id'])} if p else set())
+
+    _retos = next((m for m in MODULOS if m.__name__ == 'retos'), None)
+
+    def reto(rm, c, tipo):
+        """Suma 1 a los retos de ese tipo del jugador c, si la partida tiene el minimo por equipo."""
+        nombre = (rm.get('members') or {}).get(c)
+        if _retos is None or not nombre or c not in conns or es_obs(rm, c):
+            return
+        eq = [asignar_slot(rm, o)[0] for o in (rm.get('part') or {}) if o in rm['members']]
+        if min(eq.count(1), eq.count(2)) < _retos.minimo():
+            return
+        try:
+            with db._lock:
+                msgs = _retos.sumar(db.db, nombre, tipo)
+            for b2, b1, body in msgs:
+                conns[c]['push'](0x00, b2, b1, body)
+        except Exception as e:
+            emit({'t': time.time(), 'ev': 'reto_ERROR', 'error': repr(e)})
+
+    def resultado33(nombre, *a, **k):
+        """16/33 de la cuenta (cuentas_db.make_result33) con el progreso de sus retos."""
+        body = cuentas_db.make_result33(*a, **k)
+        if _retos is None:
+            return body
+        with db._lock:
+            return _retos.en_resultado(db.db, nombre, body)
 
     def push_a_nombre(nombre, b2, b1, body):
         for _c, cn in sorted(conns.items(), reverse=True):     # la conexion mas reciente
@@ -1137,14 +1180,14 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                 if ro:
                     p(0x00, 0x16, 0x1b, cuentas_db.make_result1b(
                         _MATCH_RES1B, ro['despues'], ro['puntos'], ro['duracion']))
-                    p(0x00, 0x16, 0x33, cuentas_db.make_result33(
-                        ro['despues'], ro['exp'], ro['puntos'], ro['duracion'], final=True))
+                    p(0x00, 0x16, 0x33, resultado33(
+                        rm['members'][oc], ro['despues'], ro['exp'], ro['puntos'], ro['duracion'], final=True))
                 elif rm['members'][oc]:
                     # Observador: SUS datos de siempre. La plantilla grabada trae nivel 61 y el juego
                     # le mostraba un ascenso a 5 estrellas (15/12).
                     c0 = db.cuenta(rm['members'][oc])
                     p(0x00, 0x16, 0x1b, cuentas_db.make_result1b(_MATCH_RES1B, c0, 0, 0))
-                    p(0x00, 0x16, 0x33, cuentas_db.make_result33(c0, final=True))
+                    p(0x00, 0x16, 0x33, resultado33(rm['members'][oc], c0, final=True))
                 else:
                     p(0x00, 0x16, 0x1b, _MATCH_RES1B)
                     p(0x00, 0x16, 0x33, _MATCH_RES33_FIN)
@@ -1557,6 +1600,10 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                                 with db._lock:
                                     buddy_service.avisar_ext(db.db, antes | _companeros(user['name']))
                             emit({'t': time.time(), 'ev': 'modulo', 'modulo': modn, 'req': f'{b2:02x}/{b1:02x}'})
+                            if rm is not None and op in ((0x14, 0x14), (0x14, 0x38), (0x14, 0x3a)):
+                                # Real (GUION 21:07:01, PERFILES 02:59:04): quien cambia su equipo dentro de una
+                                # sala se reenvia (16/07) a todos, tambien a el mismo.
+                                a_todos(rm, 0x16, 0x07, info_de(rm, cid))
                             if modn == 'pride' and rm is not None and op in ((0x17, 0x00), (0x17, 0x02), (0x17, 0x0e),
                                                                             (0x17, 0x20), (0x17, 0x22), (0x1a, 0x30)):
                                 # Real (GUION2): al cambiar el pride de alguien que esta en una sala,
@@ -1943,10 +1990,12 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         if not rm.get('terminada'):
                             if kc in part and not propia:
                                 part[kc]['kills'] += 1
+                                if len(b) > 3 and b[3] == 1:       # headshot (nunca viene en bajas de lobo)
+                                    reto(rm, kc, 'headshot')
                             if vc in part:
                                 part[vc]['muertes'] += 1
                         emit({'t': time.time(), 'ev': 'eliminacion', 'cid': cid, 'mata': n_mata, 'muere': n_muere,
-                              'marcador': dict(sc)})
+                              'marcador': dict(sc), 'marcas': b[2:11].hex()})
                         _seg, pts = room_time_points(rm.get('rc'))
                         activa = not rm.get('entre_rondas') and not rm.get('terminada')
                         if rm.get('destruccion'):
@@ -2036,6 +2085,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                                 h.cancel()
                             rm['bomba'] = asyncio.get_event_loop().call_later(BOMBA_SEG, bomba_explota, tit, rm)
                             emit({'t': time.time(), 'ev': 'bomba_plantada', 'sala': tit})
+                            reto(rm, cid, 'bomba')
                         continue
 
                     if op == (0x16, 0x3a) and rm is not None and rm.get('destruccion'):   # BOMBA DESACTIVADA
@@ -2048,7 +2098,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
 
                     if op == (0x16, 0x32) and rm is not None and rm.get('por_rondas') and not rm.get('terminada'):
                         # Fin de una ronda que no es la ultima: el real contesta con la cuenta de antes.
-                        push(0x00, 0x16, 0x33, cuentas_db.make_result33(db.cuenta(user['name']))
+                        push(0x00, 0x16, 0x33, resultado33(user['name'], db.cuenta(user['name']))
                              if user['name'] else _MATCH_RES33)
                         continue
 
@@ -2062,9 +2112,9 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         r = (rm.get('resultados') or {}).get(user['name'])
                         if r:
                             c0 = dict(r['despues'], experiencia=r['antes']['experiencia'])
-                            push(0x00, 0x16, 0x33, cuentas_db.make_result33(c0))
+                            push(0x00, 0x16, 0x33, resultado33(user['name'], c0))
                         else:
-                            push(0x00, 0x16, 0x33, cuentas_db.make_result33(db.cuenta(user['name']))
+                            push(0x00, 0x16, 0x33, resultado33(user['name'], db.cuenta(user['name']))
                                  if user['name'] else _MATCH_RES33)
                         programar_volver(rm)                   # una sola vez por sala (cada juego manda 16/32)
                         emit({'t': time.time(), 'ev': 'partida_fin', 'cid': cid})

@@ -44,6 +44,11 @@ Programado contra grabaciones reales, pero **nadie lo jugó todavía** en el ser
 | Chat de lobby, de sala y "global" | 2 cuentas, una en sala y otra en lobby | ⬜ falta definir qué es "global" |
 | Eventos del día (lista y detalle) | 1 cuenta | 🟡 |
 | Habilidades del lobo: equipar | 1 cuenta | 🟡 |
+| Garras, tatuajes, personaje y Wolf Special Ability visibles en partida | 2 cuentas | 🟡 |
+| Inventario: caducados al entrar, consumibles por partida, descartar, carrito | 1 cuenta | 🟡 |
+| Retos (DESAFIAR) y emblemas | 2 cuentas | 🟡 |
+| Ranking de facción: entrar, donar | 2 cuentas | 🟡 |
+| Aviso al agregar a quien ya es amigo | 2 cuentas | 🟡 |
 | Personajes permanentes propios | 1 cuenta | 🟡 |
 | Sala llena de 16 | 4 cuentas reales + 12 simuladas (herramienta de relleno) | ❌ falta la herramienta |
 

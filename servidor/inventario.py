@@ -33,7 +33,6 @@ SUPUESTOS (no grabados en el servidor online):
   * Caja 0x4270: premio aleatorio de inv_caja_premios (solo se vio 0x3e91 x1 dia). El premio va al
     buzon con regalos.crear_regalo(...) si existe ese modulo; si no, directo al inventario.
     Byte 15 de 14/23 = cajas abiertas antes (supuesto), u32 600 en 14/23 copiado (DESCONOCIDO).
-  * Los articulos caducados se siguen listando (el online no se vio borrandolos).
 """
 import datetime
 import hashlib
@@ -128,6 +127,9 @@ CREATE TABLE IF NOT EXISTS inv_caja_premios (
     dias   INTEGER NOT NULL,
     peso   INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS inv_caducados (      -- lo que se quito por caducar (copia, por si hay que devolverlo)
+    nombre TEXT NOT NULL, codigo INTEGER NOT NULL, caducidad TEXT, cuando TEXT
+);
 CREATE TABLE IF NOT EXISTS inv_compras (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nombre TEXT, codigo INTEGER, dias INTEGER, precio INTEGER, resultado INTEGER, cuando TEXT
@@ -154,6 +156,7 @@ _KIT_GENERAL = ([(c, PERM, 1, 0, 0) for c in (0x03e9, 0x07d1, 0x0bb9, 0x2329)]
 _KIT_BASE = ([(c, PERM, 1, 0, 1) for c in range(0x2742, 0x274c)]
              + [(c, PERM, 1, 0, 0) for c in (0x274d, 0x274e, 0x274f, 0x2750)])
 _KIT_PERSONAJE = [(0x7535, PERM, 0xffff), (0x7536, PERM, 0xffff)]
+_BASICOS = {f[0] for f in _KIT_GENERAL + _KIT_BASE + _KIT_PERSONAJE} - {CAJA}      # no se pueden tirar
 _KIT_RANURAS = [(1, 0x7535, 2, 0x7535), (2, 0x7536, 1, 0x7536)]
 
 
@@ -325,6 +328,18 @@ def cobrar(con, nombre, moneda, monto):
     return True
 
 
+def bonificacion(con, nombre):
+    """(% extra de GP, % extra de Gold, sin penalizacion por abandonar) segun los EX-Items sin caducar.
+    Porcentajes de la descripcion del propio juego: GP Plus 30, GP Plusx2 60, Gold Plus 30, Plus Combo 30 de los dos
+    (estos no se suman entre si), Plus Combo Ultimate 100, Power User Ticket 50 y Power Plus Combo 50 (si se suman)."""
+    tiene = {r[0] for r in con.execute("SELECT codigo FROM inv_items WHERE nombre=? AND codigo BETWEEN 10001 AND 10029 "
+                                       "AND (caducidad='' OR caducidad>=?)", (nombre, _fmt(_ahora())))}
+    mayor = lambda d: max([v for k, v in d.items() if k in tiene], default=0)
+    suma = 100 * (10025 in tiene) + 50 * (10027 in tiene) + 50 * (10029 in tiene)
+    return (mayor({10001: 30, 10003: 30, 10015: 60}) + suma, mayor({10002: 30, 10003: 30}) + suma,
+            bool(tiene & {10004, 10016}))
+
+
 def _sumar(con, nombre, moneda, monto):
     con.execute('UPDATE inv_monedas SET %s=%s+? WHERE nombre=?' % (moneda, moneda), (int(monto), nombre))
 
@@ -417,6 +432,44 @@ def quitar(con, nombre, codigo, cantidad=1):
     return True
 
 
+def _quitar_del_equipo(con, nombre, codigos):
+    """Saca `codigos` de los 4 sets y de las ranuras: no puede quedar puesto algo que ya no se tiene."""
+    for r in con.execute('SELECT idx, datos FROM inv_sets WHERE nombre=?', (nombre,)).fetchall():
+        s = parse_set(bytes(r['datos']))
+        s['w'] = [(0 if x in codigos else x, u) for x, u in s['w']]
+        s['c'] = [0 if x in codigos else x for x in s['c']]
+        s['ch'] = 0 if s['ch'] in codigos else s['ch']
+        if set_bytes(s) != bytes(r['datos']):
+            con.execute('UPDATE inv_sets SET datos=? WHERE nombre=? AND idx=?', (set_bytes(s), nombre, r['idx']))
+    for r in con.execute('SELECT idx, codigo, estado, codigo2, partes FROM inv_ranuras WHERE nombre=?', (nombre,)).fetchall():
+        if r['codigo'] in codigos:                   # se va el personaje: vuelve el basico de ese color
+            con.execute('DELETE FROM inv_ranuras WHERE nombre=? AND idx=?', (nombre, r['idx']))
+            for bit, basico in ((1, 0x7536), (2, 0x7535)):
+                if r['estado'] & bit:
+                    con.execute('UPDATE inv_ranuras SET estado=estado | ? WHERE nombre=? AND codigo=?', (bit, nombre, basico))
+            continue
+        partes = [p for p in struct.unpack('<7I', bytes(r['partes'] or b'').ljust(28, b'\0')[:28])]
+        nuevas = [0 if p and p - BASE in codigos else p for p in partes]
+        aspecto = r['codigo'] if r['codigo2'] in codigos else r['codigo2']
+        if nuevas != partes or aspecto != r['codigo2']:
+            con.execute('UPDATE inv_ranuras SET codigo2=?, partes=? WHERE nombre=? AND idx=?',
+                        (aspecto, struct.pack('<7I', *nuevas), nombre, r['idx']))
+
+
+def retirar_caducados(con, nombre):
+    """Quita lo caducado del inventario y del equipo. Devuelve los codigos (para 14/19)."""
+    ahora = _fmt(_ahora())
+    filas = con.execute("SELECT codigo, caducidad FROM inv_items WHERE nombre=? AND caducidad<>'' AND caducidad<? "
+                        "ORDER BY codigo", (nombre, ahora)).fetchall()
+    for r in filas:
+        con.execute('INSERT INTO inv_caducados VALUES (?,?,?,?)', (nombre, r['codigo'], r['caducidad'], ahora))
+        con.execute('DELETE FROM inv_items WHERE nombre=? AND codigo=?', (nombre, r['codigo']))
+    if filas:
+        _quitar_del_equipo(con, nombre, {r['codigo'] for r in filas})
+        con.commit()
+    return [r['codigo'] for r in filas]
+
+
 # ----------------------------------------------------------------- cuerpos (generadores verificados)
 
 def _sa(s):
@@ -477,6 +530,31 @@ def cuerpo_14_35(con, nombre):
                                                              BASE + r['codigo2'] if r['codigo2'] else 0) \
             + (bytes(r['partes']) if r['partes'] else bytes(28))
     return cuerpo16(out)
+
+
+def bloque_equipo(ropa, rojo, azul):
+    """EQUIPO de un jugador dentro de 16/05 y 16/07 (comprobado con las grabaciones):
+    [16 x codigo u16: piezas 2 a 16 del set (ropa, garras...) y un 0] + personaje ROJO + personaje AZUL,
+    y cada personaje = [n][n x u16: codigo, aspecto, ropa del personaje sin huecos]."""
+    out = struct.pack('<16H', *(list(ropa[2:17]) + [0] * 16)[:16])
+    for codigo, aspecto, partes in (rojo, azul):
+        v = [codigo, aspecto or codigo] + [p for p in partes if p]
+        out += bytes([len(v)]) + struct.pack(f'<{len(v)}H', *v)
+    return out
+
+
+def equipo_en_sala(con, nombre):
+    """bloque_equipo de la cuenta segun su set 0 y sus ranuras roja y azul; None si no tiene inventario."""
+    r = con.execute('SELECT datos FROM inv_sets WHERE nombre=? AND idx=0', (nombre,)).fetchone()
+    if not r:
+        return None
+    pers = {1: (30006, 30006, ()), 2: (30005, 30005, ())}          # basicos: rojo 30006, azul 30005
+    for f in con.execute('SELECT * FROM inv_ranuras WHERE nombre=?', (nombre,)):
+        p = [x - BASE for x in struct.unpack('<7I', bytes(f['partes'] or b'').ljust(28, b'\0')[:28]) if x >= BASE]
+        for bit in (1, 2):
+            if f['estado'] & bit:
+                pers[bit] = (f['codigo'], f['codigo2'], p)
+    return bloque_equipo(parse_set(bytes(r['datos']))['c'], pers[1], pers[2])
 
 
 def cuerpo_14_33(con, nombre):
@@ -684,41 +762,49 @@ def h_eco_6a(ctx, body):                           # 14/6a
     ctx.push(0x14, 0x6b, cuerpo16(b'\x00\x00\x00' + bytes(body[3:9]).ljust(6, b'\x00')))
 
 
+def _caducidad(dias):
+    return _fmt(_ahora() + datetime.timedelta(days=dias)) if 0 < dias < 0xffff else PERM
+
+
+def _comprar(con, nombre, code, dias, moneda, precio_cli):
+    """Cobra y entrega un articulo. Devuelve lo de agregar(), o None si no alcanza (sin cobrar nada)."""
+    op = next((o for o in (catalogo()['articulos'].get(code) or {}).get('opciones', []) if o[2] == dias), None)
+    # Moneda: 1 = saldo (todo el catalogo 14/3f, VERIFICADO); 4 = millaje (tienda de millaje:
+    # articulos que NO estan en el catalogo; SUPUESTO). En el juego, un 14/05 de error
+    # ("no esta a la venta") hizo que el cliente de B cerrara sesion: por eso, si el articulo
+    # no esta en el catalogo, se vende al precio que muestra el propio juego (servidor local).
+    bolsa = 'millaje' if moneda == 4 else 'saldo'
+    precio = op[1] if op is not None else precio_cli
+    ok = cobrar(con, nombre, bolsa, precio)
+    con.execute('INSERT INTO inv_compras (nombre,codigo,dias,precio,resultado,cuando) VALUES (?,?,?,?,?,?)',
+                (nombre, code, dias, precio, int(not ok), _fmt(_ahora())))
+    con.commit()
+    if not ok:
+        return None
+    if bolsa == 'saldo':                             # el 3 % de millaje solo al pagar con saldo
+        _sumar(con, nombre, 'millaje', int(precio * 0.03))
+    return agregar(con, nombre, code, dias)
+
+
 def h_comprar(ctx, body):                          # 14/04
     if len(body) < 10:
         ctx.push(0x14, 0x05, cuerpo_14_05_error(2)); return
     code, dias, _b4, moneda, precio_cli = struct.unpack_from('<HHBBI', body, 0)
-    art = catalogo()['articulos'].get(code)
-    op = next((o for o in (art or {}).get('opciones', []) if o[2] == dias), None)
     texto_error = None
 
     def f(con, nombre):
         nonlocal texto_error
-        ahora = _fmt(_ahora())
-        # Moneda: 1 = saldo (todo el catalogo 14/3f, VERIFICADO); 4 = millaje (tienda de millaje:
-        # articulos que NO estan en el catalogo; SUPUESTO). En el juego, un 14/05 de error
-        # ("no esta a la venta") hizo que el cliente de B cerrara sesion: por eso, si el articulo
-        # no esta en el catalogo, se vende al precio que muestra el propio juego (servidor local).
-        bolsa = 'millaje' if moneda == 4 else 'saldo'
-        precio = op[1] if op is not None else precio_cli
-        if not cobrar(con, nombre, bolsa, precio):
-            texto_error = 'Saldo insuficiente para esta compra.'
-            con.execute('INSERT INTO inv_compras (nombre,codigo,dias,precio,resultado,cuando) VALUES (?,?,?,?,?,?)',
-                        (nombre, code, dias, precio, 1, ahora)); con.commit()
-            return [(0x14, 0x05, cuerpo_14_05_error(1))]
-        if bolsa == 'saldo':                     # el 3 % de millaje solo al pagar con saldo
-            _sumar(con, nombre, 'millaje', int(precio * 0.03))
         tenia = {r[0] for r in con.execute('SELECT codigo FROM inv_items WHERE nombre=?', (nombre,))}
-        res = agregar(con, nombre, code, dias)
-        con.execute('INSERT INTO inv_compras (nombre,codigo,dias,precio,resultado,cuando) VALUES (?,?,?,?,?,?)',
-                    (nombre, code, dias, precio, 0, ahora))
-        con.commit()
+        res = _comprar(con, nombre, code, dias, moneda, precio_cli)
+        if res is None:
+            texto_error = 'Saldo insuficiente para esta compra.'
+            return [(0x14, 0x05, cuerpo_14_05_error(1))]
         if res['items'] and res['items'][0]['codigo'] != code:
             # PAQUETE: el real manda UN solo 14/05 con el codigo/uid DEL PAQUETE, caducidad ahora+dias
             # y los dias pedidos (VERIFICADO GUION2 0x37b8). Antes mandabamos un 14/05 por articulo y el
             # cliente respondia cada uno con 14/1c (+13/26): 11 rafagas seguidas.
             item = dict(uid=BASE + code, codigo=code, dias=dias, es_cantidad=0,
-                        caducidad=_fmt(_ahora() + datetime.timedelta(days=dias)) if 0 < dias < 0xffff else PERM)
+                        caducidad=_caducidad(dias))
             # Y despues UN 14/05 (origen 0) por cada articulo NUEVO de la lista 14/37 (codigo >= 30000):
             # VERIFICADO PERFILES 02:28:22 (Character Package 0x36fa -> 0x7532/33/34; 0x7531 ya lo tenia y
             # no va) y 02:29:11 (0x3765 -> sus 8 piezas de ropa). Sin articulos >= 30000 (0x37b8): solo uno.
@@ -790,6 +876,13 @@ def h_caja_confirmar(ctx, body):                   # 14/24 -> 14/25 + aviso
     _aviso(ctx, 'Caja %d de 10: te faltan %d para la caja BONUS.' % (n, 10 - n))
     if not al_buzon:
         empujar_cambios(ctx)
+    try:                                           # reto "Jackpot" (abrir cajas)
+        import retos
+        msgs = _con_lock(ctx, lambda con, nombre: retos.sumar(con, nombre, 'caja'))
+    except Exception:
+        msgs = []
+    for b2, b1, b in msgs:
+        ctx.push(b2, b1, b)
 
 
 def h_estado_caja(ctx, body):                      # 14/82
@@ -797,16 +890,18 @@ def h_estado_caja(ctx, body):                      # 14/82
 
 
 def cuerpo_14_29(con, nombre, body):
-    """14/28 [n][uid x n] -> 14/29 00 [n] + por articulo [uid][cantidad u16] (lo que le queda).
-    Real (PERFILES 02:48:20, DESTRUCCION, MODO2): 0x2738/0x2737 con 9, 8, 6, 5, 4 segun lo usado;
-    los que no son de cantidad (o no tiene) van con 0."""
+    """14/28 [n][uid x n] (al EMPEZAR la partida) -> 14/29 00 [n] + por articulo [uid][cantidad u16] (lo que queda).
+    GASTA una unidad de cada uno ANTES de contestar: real 10 comprados -> 9, 8, 7, 6... una por partida (12 de 12:
+    PERFILES, DESTRUCCION, MODO2, MODOS3, GRABADOR). Los que no son de cantidad (o no tiene) van con 0."""
     n = min(body[0] if body else 0, (len(body) - 1) // 4, 20)
     out = bytearray([0, n])
     for i in range(n):
         uid = struct.unpack_from('<I', body, 1 + 4 * i)[0]
         r = con.execute('SELECT dias, es_cantidad FROM inv_items WHERE nombre=? AND codigo=?',
                         (nombre, uid - BASE)).fetchone() if uid >= BASE else None
-        cant = int(r['dias']) if r is not None and r['es_cantidad'] else 0
+        if r is not None and r['es_cantidad']:
+            quitar(con, nombre, uid - BASE, 1)
+        cant = int(r['dias']) - 1 if r is not None and r['es_cantidad'] else 0
         out += struct.pack('<IH', uid, cant & 0xffff)
     return cuerpo16(bytes(out))
 
@@ -821,7 +916,126 @@ def _constante(b1, cuerpo):
     return h
 
 
+def h_caducados(ctx, body):                        # 14/18 (al entrar) -> 14/19
+    """14/19 = 00 [n] + n x [uid u32][codigo u16]: lo que acaba de caducar. Real (PERFILES 02:30:54, MODOS3 15:01:17,
+    GRABADOR 15:44:32): esos articulos ya no vuelven a salir en 14/31."""
+    lista = _con_lock(ctx, retirar_caducados)
+    ctx.push(0x14, 0x19, cuerpo16(bytes([0, min(len(lista), 255)])
+                                  + b''.join(struct.pack('<IH', BASE + x, x) for x in lista[:255])))
+
+
+def h_arma_recogida(ctx, body):                    # 14/74 -> 14/75 (real: 00 00 00 + el codigo, 6 de 6)
+    ctx.push(0x14, 0x75, cuerpo16(bytes(3) + bytes(body[4:6])))
+
+
+def _error(texto):
+    """Error que el cliente sabe mostrar: FA + numero de texto del propio juego."""
+    return cuerpo16(b'\xfa' + struct.pack('<H', texto))
+
+
+def h_descartar(ctx, body):                        # 14/1e [uid] -> 14/1f (00 = borrado)
+    """Formato leido del cliente; nunca se grabo. No deja tirar lo basico ni lo que esta puesto."""
+    code = struct.unpack_from('<I', body)[0] - BASE if len(body) >= 4 else 0
+
+    def f(con, nombre):
+        if code in _BASICOS or not con.execute('SELECT 1 FROM inv_items WHERE nombre=? AND codigo=?',
+                                               (nombre, code)).fetchone():
+            return 3197                            # "Fallo en descartar item"
+        if code in _puestos(con, nombre):
+            return 3195                            # "No se puede descartar el item equipado"
+        con.execute('DELETE FROM inv_ranuras WHERE nombre=? AND codigo=?', (nombre, code))
+        con.execute('DELETE FROM inv_items WHERE nombre=? AND codigo=?', (nombre, code)); con.commit()
+    error = _con_lock(ctx, f)
+    ctx.push(0x14, 0x1f, _error(error) if error else bytes(16))
+
+
+def _puestos(con, nombre):
+    out = set()
+    for r in con.execute('SELECT datos FROM inv_sets WHERE nombre=?', (nombre,)):
+        s = parse_set(bytes(r['datos'])); out |= {x for x, _ in s['w']} | set(s['c']) | {s['ch']}
+    for r in con.execute('SELECT codigo, estado, codigo2, partes FROM inv_ranuras WHERE nombre=?', (nombre,)):
+        if r['estado']:
+            out.add(r['codigo'])
+        if r['codigo2'] != r['codigo']:
+            out.add(r['codigo2'])
+        out |= {p - BASE for p in struct.unpack('<7I', bytes(r['partes'] or b'').ljust(28, b'\0')[:28]) if p}
+    return out - {0}
+
+
+_KITS_MEJORA = (10020, 10021, 10022)               # Full up kit (1, 3 y 5 veces)
+
+
+def h_mejorar(ctx, body):                          # 14/20 -> 14/21
+    """[uid][4 x parte u16][uid del kit][codigo del kit u16] -> 00 [uid][caducidad][dias u16][uid kit][kits que quedan u16].
+    Formato leido del cliente; suma 7 dias, como dice su propio texto ("extendida por 7 dias")."""
+    uid, kit = struct.unpack_from('<I8xI', body) if len(body) >= 16 else (0, 0)
+
+    def f(con, nombre):
+        q = 'SELECT * FROM inv_items WHERE nombre=? AND codigo=?'
+        a, b = (con.execute(q, (nombre, x - BASE)).fetchone() for x in (uid, kit))
+        if a is None or b is None or uid == kit or not (b['es_cantidad'] or kit - BASE in _KITS_MEJORA) or a['es_cantidad'] or a['caducidad'] in ('', PERM):
+            return None
+        quitar(con, nombre, kit - BASE, 1)
+        n = _agregar_uno(con, nombre, uid - BASE, 7); con.commit()
+        return b'\0' + struct.pack('<I', uid) + _sa(n['caducidad']) + struct.pack('<HIH', n['dias'], kit, b['dias'] - 1 if b['es_cantidad'] else 0)
+    r = _con_lock(ctx, f)
+    ctx.push(0x14, 0x21, cuerpo16(r) if r else _error(3208))
+
+
+def _leer_carrito(body):
+    """14/4a [?][n] + n x [codigo u16][dias u16][0][moneda][precio u32][? u32][paquete u32][k] + k x 5 bytes."""
+    out, o = [], 2
+    for _ in range(body[1] if len(body) > 1 else 0):
+        if len(body) < o + 19:
+            break
+        code, dias, _b, moneda, precio = struct.unpack_from('<HHBBI', body, o)
+        out.append((code, dias, moneda, precio)); o += 19 + 5 * body[o + 18]
+    return out
+
+
+def h_carrito(ctx, body):                          # 14/4a (comprar varios) -> 14/4b
+    """14/4b = 00 [n] + n x ([estado] y, si es 0, [tipo: 2 paquete][m] + m x [codigo u16][uid][caducidad][dias u16][cantidad])
+    + [gold][WC][cash]. Formato leido del cliente; cada articulo se cobra como en 14/04."""
+    def f(con, nombre):
+        filas, avisos = b'', []
+        pedido = _leer_carrito(body)
+        for code, dias, moneda, precio in pedido:
+            res = _comprar(con, nombre, code, dias, moneda, precio)
+            if res is None:
+                filas += b'\1'; avisos.append(code); continue
+            paquete = res['items'][0]['codigo'] != code
+            lista = ([dict(codigo=code, dias=dias, es_cantidad=0, caducidad=_caducidad(dias))] if paquete else []) + res['items']
+            filas += bytes([0, 2 if paquete else 0, len(lista)]) + b''.join(
+                struct.pack('<HI', i['codigo'], BASE + i['codigo']) + _sa(i['caducidad'])
+                + struct.pack('<HB', i['dias'] & 0xffff, i.get('es_cantidad', 0)) for i in lista)
+        m = monedas(con, nombre)
+        return (cuerpo16(bytes([0, len(pedido)]) + filas + struct.pack('<III', m['gp'], m['millaje'], m['saldo'])),
+                avisos, _cuerpos_refresco(con, nombre))
+    b, avisos, refresco = _con_lock(ctx, f)
+    ctx.push(0x14, 0x4b, b)
+    for x in refresco:
+        ctx.push(*x)
+    if avisos:
+        _aviso(ctx, f'Saldo insuficiente: {len(avisos)} artículo(s) no se compraron ni se cobraron.')
+
+
+def _no_disponible(b1):
+    """Botones que el Veterano no usa (reventa, piezas sueltas de armas): error claro y no se cobra ni se quita nada."""
+    def h(ctx, body):
+        ctx.push(0x14, b1, _error(331))            # "No es posible su compra"
+    return h
+
+
 OPS = {
+    (0x14, 0x18): h_caducados,
+    (0x14, 0x74): h_arma_recogida,
+    (0x14, 0x1e): h_descartar,
+    (0x14, 0x20): h_mejorar,
+    (0x14, 0x4a): h_carrito,
+    (0x14, 0x08): _no_disponible(0x09),
+    (0x14, 0x0c): _no_disponible(0x0d),
+    (0x14, 0x0e): _no_disponible(0x0f),
+    (0x14, 0x2a): _no_disponible(0x2b),
     (0x14, 0x28): h_cantidades,
     (0x14, 0x30): h_inventario,
     (0x14, 0x32): h_sets,
@@ -840,7 +1054,6 @@ OPS = {
     # respuestas constantes en las 26 sesiones grabadas (funcion desconocida)
     (0x14, 0x40): _constante(0x41, bytes.fromhex('00000000001000000000000000000000')),
     (0x14, 0x5a): _constante(0x5b, bytes(16)),
-    (0x14, 0x18): _constante(0x19, bytes(16)),
     (0x14, 0x56): _constante(0x57, bytes.fromhex('00362767270000000000000000000000')),
     (0x14, 0x2c): _constante(0x2d, bytes.fromhex('00317500000000000000000000000000')),
     (0x14, 0x7c): _constante(0x7d, bytes.fromhex('00010000000000000000000000000000')),

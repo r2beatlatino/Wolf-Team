@@ -60,11 +60,11 @@ chk(ev.cuerpo_detalle(cfg[0], 37)[10:14] == (37).to_bytes(4, 'little'), 'detalle
 # ---- 2) 14/28 -> 14/29 con el inventario local
 con = sqlite3.connect(':memory:'); con.row_factory = sqlite3.Row
 inv.crear_tablas(con)
-con.execute('INSERT INTO inv_items VALUES (?,?,?,?,?,?,?,?,?)', ('x', 0x2738, 'general', inv.PERM, 9, 1, 0, 1, ''))
-con.execute('INSERT INTO inv_items VALUES (?,?,?,?,?,?,?,?,?)', ('x', 0x2737, 'general', inv.PERM, 9, 1, 0, 2, ''))
+con.execute('INSERT INTO inv_items VALUES (?,?,?,?,?,?,?,?,?)', ('x', 0x2738, 'general', inv.PERM, 10, 1, 0, 1, ''))
+con.execute('INSERT INTO inv_items VALUES (?,?,?,?,?,?,?,?,?)', ('x', 0x2737, 'general', inv.PERM, 10, 1, 0, 2, ''))
 pedido = bytes.fromhex('0538bb357737bb35772abb35771ebb35771cbb35770000000000000000000000')
 real29 = bytes.fromhex('000538bb3577090037bb357709002abb357700001ebb357700001cbb35770000')
-chk(inv.cuerpo_14_29(con, 'x', pedido) == real29, '14/29 cantidades (9 y 9, el resto 0) = real PERFILES 02:48:20')
+chk(inv.cuerpo_14_29(con, 'x', pedido) == real29, '14/29: tenia 10 y 10, empieza la partida y quedan 9 y 9 = real PERFILES 02:48:20')
 
 # ---- 3) 14/4d
 reales4d = servidor_dice(PERF, 0x14, 0x4d)
