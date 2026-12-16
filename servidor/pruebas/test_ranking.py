@@ -1,5 +1,5 @@
 """La pagina de RANK: orden, cuenta propia marcada, prides, nombres con simbolos y pedidos raros."""
-import asyncio, os, sys, tempfile
+import asyncio, os, struct, sys, tempfile
 os.environ['WV_CUENTAS_DB'] = os.path.join(tempfile.mkdtemp(), 'rk.db')
 WV = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, WV)
@@ -30,6 +30,20 @@ async def main():
     d = await pedir(p, 'GET /?cuenta=%3Cscript%3E HTTP/1.1')
     check('la cuenta de la direccion no se mete en la pagina', '<script' not in d)
     check('otra ruta: 404', (await pedir(p, 'GET /../x HTTP/1.1')).startswith('HTTP/1.1 404'))
+    # medallas 1, 2 y 3 de prides (13/35): el mismo orden de la ventana RANK, igual para todas las cuentas
+    for i, (n, x) in enumerate((('CuentaD04', 100), ('CuentaE05', 700), ('CuentaF06', 50), ('CuentaG07', 0)), 2):
+        cu.cuenta(n); con.execute('UPDATE cuentas SET puntos=? WHERE nombre=?', (x, n))
+        con.execute('INSERT INTO prides (id, nombre, lider, marca, creado) VALUES (?,?,?,?,0)', (i, f'P{i}', n, f'10{i}10{i}10{i}10{i}'))
+        con.execute('INSERT INTO pride_miembros VALUES (?,?,8,0)', (i, n))
+    con.execute("UPDATE prides SET marca='101101101101' WHERE id=1"); con.commit()
+    num = lambda i: pride._num_marca(con, f'10{i}10{i}10{i}10{i}')
+    check('podio: por experiencia', pride.podio(con) == [num(1), num(3), num(2)], pride.podio(con))
+    base = cuentas_db.perfil_con_nombre(bytes(128), 'ApodoA01')
+    sal = {pride.perfil_con_podio(con, pride.perfil_con_pride(con, n, base))[2 + base[1] + 87:][:12]
+           for n in ('CuentaA01', 'CuentaB02', 'CuentaD04', 'CuentaF06')}
+    check('podio: el mismo con pride, sin pride y fuera del podio', sal == {struct.pack('<3I', *pride.podio(con))}, sal)
+    con.execute('DELETE FROM pride_miembros WHERE pride_id IN (1,2,3)'); con.commit()
+    check('podio: sin experiencia no hay medalla', pride.podio(con) == [num(4), 0, 0], pride.podio(con))
     srv.close()
     print('RESULTADO:', 'OK - ranking' if all(res) else 'revisar', f'({sum(res)}/{len(res)})')
 asyncio.run(main())

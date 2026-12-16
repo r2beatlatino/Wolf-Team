@@ -162,7 +162,8 @@ def _nombre_real(con, nombre):
 
 def _nivel(con, nombre):
     c = _cuenta(con, nombre)
-    return (c.get('nivel') or NIVEL_DEF) & 0xff if c else NIVEL_DEF
+    n = c.get('nivel') if c else None            # el 0 es un nivel de verdad: no es "sin dato" (15/12)
+    return NIVEL_DEF if n is None else int(n) & 0xff
 
 def _x(con, nombre):
     """u32 tras el nivel en los registros (= 14/1d[13:17] en las capturas). SUPUESTO: puntos acumulados."""
@@ -278,12 +279,27 @@ def _nick(con, cuenta):
     return (r[0] if r else None) or cuenta
 
 PERFIL_FIN_NOMBRE = 99            # 13/35: el pride empieza 99 bytes despues del nombre propio
-# 13/35, bytes 87, 91 y 95 tras el nombre: las marcas 1a, 2a y 3a del torneo de prides (cshell+0x24b530), iguales para
+# 13/35, bytes 87, 91 y 95 tras el nombre: las marcas que llevan la medalla 1, 2 y 3 (cshell+0x24b530), iguales para
 # todos (real: 1085, 1104, 1231). NO es la marca propia: al ponerla ahi, el pride salia con la medalla "3" (15/12).
+PERFIL_PODIO = 87
 
 def _poner_num(body, tras_nombre, num):
     o = 2 + body[1] + tras_nombre
     return body[:o] + struct.pack('<I', num) + body[o + 4:]
+
+def podio(con):
+    """Numeros de marca de los 3 primeros prides, en el orden de la ventana RANK (0 = puesto vacio o pride sin marca:
+    el juego reconoce al pride por ese numero). En el real salen del torneo; aqui, del ranking."""
+    import ranking_web
+    marcas = dict(_q(con, 'SELECT id, marca FROM prides'))
+    n = [_num_marca(con, marcas.get(pid)) for pid, _nom, _n, exp in ranking_web.prides(con)[:3] if exp > 0]
+    return n + [0] * (3 - len(n))
+
+def perfil_con_podio(con, body):
+    """13/35 con las medallas de prides. El juego solo lo pide al entrar: los cambios se ven al volver a entrar."""
+    for i, num in enumerate(podio(con)):
+        body = _poner_num(body, PERFIL_PODIO + 4 * i, num)
+    return body
 
 def perfil_con_pride(con, cuenta, body):
     """13/35 con el pride propio al final (VERIFICADO GUION2, MASTER y SUB-MASTER; 192 B). Sin esto, el que entra

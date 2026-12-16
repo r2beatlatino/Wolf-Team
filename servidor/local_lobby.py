@@ -1431,7 +1431,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                     if pr is not None:                   # el pride propio va en el mismo mensaje
                         try:
                             with db._lock:
-                                body = pr.perfil_con_pride(db.db, user['name'], body)
+                                body = pr.perfil_con_podio(db.db, pr.perfil_con_pride(db.db, user['name'], body))
                         except Exception as e:
                             emit({'t': time.time(), 'ev': 'perfil_pride_ERROR', 'error': repr(e)})
             body = rewrite_pid(body, b2, b1, pid)

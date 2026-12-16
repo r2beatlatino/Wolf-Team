@@ -99,6 +99,13 @@ async def test_buddy():
     await T.env(0x2020, b'\x01' + struct.pack('<HH', 0xc011, 4) + b'h\0i\0' + struct.pack('<H', 1) + b'Nadie'.ljust(52, b'\0'))
     N = Cli('Nadie'); await N.conectar(port); m = await N.todos()
     check('pendiente entregado al conectarse', [o for o, _ in m][-1] == 0x2021 and m[-1][1].endswith(b'h\0i\0'), m)
+    # --- nombre visible y nivel 0 (caso real: se veia la cuenta y el nivel de fabrica) ---
+    import buddy_service as bs
+    c9 = sqlite3.connect(':memory:'); c9.row_factory = sqlite3.Row
+    c9.execute('CREATE TABLE cuentas (nombre TEXT, apodo TEXT, nivel INTEGER)')
+    c9.executemany('INSERT INTO cuentas VALUES (?,?,?)', [('CuentaA01', 'ApodoA01', 0), ('CuentaB02', None, 20)])
+    check('MENSAJERIA usa el apodo si lo hay', [bs.nick_de(c9, n) for n in ('CuentaA01', 'CuentaB02')] == ['ApodoA01', 'CuentaB02'])
+    check('el nivel 0 se manda como 0', [pride._nivel(c9, n) for n in ('CuentaA01', 'CuentaB02')] == [0, 20])
     # --- nivel y marca de los amigos en MENSAJERIA (2021 + C065, 16 B como los reales de 3104) ---
     con = cuentas_db.compartida(os.environ['WV_CUENTAS_DB'])
     cuentas_db.Cuentas().cuenta('CuentaA01'); pride.crear_tablas(con)
