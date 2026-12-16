@@ -278,7 +278,8 @@ def _nick(con, cuenta):
     return (r[0] if r else None) or cuenta
 
 PERFIL_FIN_NOMBRE = 99            # 13/35: el pride empieza 99 bytes despues del nombre propio
-PERFIL_NUM_MARCA = 95             # 13/35: numero de la marca (leido de 4 grabaciones)
+# 13/35, bytes 87, 91 y 95 tras el nombre: las marcas 1a, 2a y 3a del torneo de prides (cshell+0x24b530), iguales para
+# todos (real: 1085, 1104, 1231). NO es la marca propia: al ponerla ahi, el pride salia con la medalla "3" (15/12).
 
 def _poner_num(body, tras_nombre, num):
     o = 2 + body[1] + tras_nombre
@@ -288,7 +289,6 @@ def perfil_con_pride(con, cuenta, body):
     """13/35 con el pride propio al final (VERIFICADO GUION2, MASTER y SUB-MASTER; 192 B). Sin esto, el que entra
     teniendo pride ve la pantalla de "crear pride" (paso el 15/12). Sin pride van ceros (128 B)."""
     p = _pride_de(con, cuenta)
-    body = _poner_num(body, PERFIL_NUM_MARCA, _num_marca(con, p['marca']) if p else 0)
     if not p:
         return body
     return _pad(body[:2 + body[1] + PERFIL_FIN_NOMBRE] + _bloque_pride(con, p, cuenta, p['aviso']))

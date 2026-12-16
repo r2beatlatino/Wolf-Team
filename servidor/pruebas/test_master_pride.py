@@ -96,9 +96,11 @@ async def main():
         con.execute("INSERT INTO prides (id, nombre, lider, creado) VALUES (?,?,?,0)", (rid, nom, jefe))
         for c_ in (yo, otro): con.execute('INSERT INTO pride_miembros VALUES (?,?,?,0)', (rid, c_, 8 if c_ == jefe else 4))
         con.commit()
-        # unica diferencia admitida: el numero de marca (o-4). En el real era 1231 sin digitos; aqui, sin marca, 0.
-        check('perfil con pride = real, byte a byte', pride.perfil_con_pride(con, yo, real[:o].ljust(128, b'\0'))
-              == real[:o - 4] + bytes(4) + real[o:])
+        base = real[:o].ljust(128, b'\0')
+        check('perfil con pride = real, byte a byte', pride.perfil_con_pride(con, yo, base) == real)
+        # el o-4 es el 3er puesto del torneo, igual para todos: con marca propia no cambia
+        con.execute("UPDATE prides SET marca='102401102201'")
+        check('con marca, el 3er puesto del torneo no se toca', pride.perfil_con_pride(con, yo, base)[:o] == real[:o])
     check('habia 2 perfiles reales con pride', len(reales) == 2, len(reales))
     print('RESULTADO:', 'OK - master del pride' if all(res) else 'revisar', f'({sum(res)}/{len(res)})')
     for x in (A, B): x.w.close()
