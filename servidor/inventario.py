@@ -220,12 +220,36 @@ def cargar_paquetes_cliente(con):
 
 # ----------------------------------------------------------------- catalogo (estatico)
 
+_propia = None
+
+
+def tienda_propia():
+    """tienda_propia.json: lo que vendemos nosotros y el real no (el kit de mejora). {codigo: [[unidades, precio Cash]]}"""
+    global _propia
+    if _propia is None:
+        try:
+            d = json.loads((Path(__file__).resolve().parent / 'tienda_propia.json').read_text(encoding='utf-8'))
+            _propia = {int(k): v for k, v in d.items() if k.isdigit()}
+        except (OSError, ValueError):
+            _propia = {}
+    return _propia
+
+
+def version_precios():
+    """El juego guarda los precios en IP_KSG.dat con la version que llega en 14/3f y en 14/41: si no cambia, no los vuelve
+    a pedir (leido del cliente, 0x252860). Real: 0x10 y 0x11. Con articulos propios la version sale de su contenido."""
+    p = tienda_propia()
+    return 0x1000000 + int(hashlib.md5(json.dumps(sorted(p.items())).encode()).hexdigest()[:5], 16) if p else 0x10
+
+
 def catalogo():
     global _catalogo
     if _catalogo is None:
         d = json.loads(_DATOS.read_text(encoding='utf-8'))
         _catalogo = dict(articulos={int(k): v for k, v in d['articulos'].items()},
                          grabadas={g['md5']: g['respuestas_hex'] for g in d['grabadas']})
+        for c, ops in tienda_propia().items():
+            _catalogo['articulos'][c] = {'flag': 129, 'opciones': [[1, precio, n] for n, precio in ops]}
     return _catalogo
 
 
@@ -267,7 +291,7 @@ def es_caja(codigo):
 
 def es_cantidad(codigo):
     """Consumible por unidades: la caja, o si el catalogo ofrece 10/50/100 (PROBABLE)."""
-    if codigo == CAJA:
+    if codigo == CAJA or codigo in _KITS_MEJORA:
         return True
     art = catalogo()['articulos'].get(codigo)
     if art and any(o[2] in (10, 50, 100) for o in art['opciones']):
@@ -630,9 +654,14 @@ def cuerpos_14_3f(body):
     codigos = list(struct.unpack_from('<%dH' % n, body, 10)) if n and len(body) >= 10 + 2 * n else []
     cat = catalogo()
     h = hashlib.md5(struct.pack('<%dH' % len(codigos), *codigos)).hexdigest()
+    ver = struct.pack('<I', version_precios())
+    cab = bytes(5) + ver
+    grab = []
     if h in cat['grabadas']:
-        return [bytes.fromhex(x) for x in cat['grabadas'][h]]
-    cab = bytes(5) + b'\x10\x00\x00\x00'
+        grab = [b[:5] + ver + b[9:] for b in map(bytes.fromhex, cat['grabadas'][h])]
+        codigos = [c for c in codigos if c in tienda_propia()]       # lo propio va en un trozo mas
+        if not codigos:
+            return grab
     trozos, cur, cnt = [], b'', 0
     for c in codigos:
         a = cat['articulos'].get(c)
@@ -645,7 +674,7 @@ def cuerpos_14_3f(body):
         cur += e; cnt += 1
     if cnt or not trozos:
         trozos.append(cuerpo16(cab + bytes([cnt]) + cur))
-    return trozos
+    return grab + trozos
 
 
 # ----------------------------------------------------------------- empujes
@@ -1125,7 +1154,7 @@ OPS = {
     (0x14, 0x24): h_caja_confirmar,
     (0x14, 0x82): h_estado_caja,
     # respuestas constantes en las 26 sesiones grabadas (funcion desconocida)
-    (0x14, 0x40): _constante(0x41, bytes.fromhex('00000000001000000000000000000000')),
+    (0x14, 0x40): lambda ctx, body: ctx.push(0x14, 0x41, cuerpo16(bytes(5) + struct.pack('<I', version_precios()))),
     (0x14, 0x5a): _constante(0x5b, bytes(16)),
     (0x14, 0x56): _constante(0x57, bytes.fromhex('00362767270000000000000000000000')),
     (0x14, 0x2c): _constante(0x2d, bytes.fromhex('00317500000000000000000000000000')),

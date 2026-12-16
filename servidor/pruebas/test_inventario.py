@@ -8,6 +8,7 @@ TMP = tempfile.mkdtemp()
 os.environ['WV_CUENTAS_DB'] = os.path.join(TMP, 'prueba.db')
 sys.path.insert(0, WV)
 import inventario as inv
+inv._propia = {}                                     # se compara con el real, que no vende nada nuestro
 from modulos_ctx import Ctx
 try:
     import regalos

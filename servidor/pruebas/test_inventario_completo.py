@@ -98,5 +98,28 @@ chk(partida('abandono')[2] == 1, 'abandonar cuenta como derrota'); inv.agregar(d
 chk(partida('abandono')[2] == 0, 'con Penalty Zero no')
 db.db.execute("UPDATE inv_items SET caducidad='20200101000000' WHERE nombre=? AND codigo BETWEEN 10001 AND 10029", (M,))
 chk(partida()[:2] == (g, p), 'caducados: sin bonificacion')
+# kit de mejora: en venta aunque el real no lo venda, y con otra version para que el juego vuelva a pedir los precios
+ver = struct.pack('<I', inv.version_precios()); lista = [3008, 10020, 10040]
+def precios(codigos):
+    out = {}
+    for b in inv.cuerpos_14_3f(bytes(8) + struct.pack(f'<H{len(codigos)}H', len(codigos), *codigos)):
+        chk(b[:9] == bytes(5) + ver, 'version de precios en 14/3f'); o = 10
+        for _ in range(b[9]):
+            c, _f, _z, k = struct.unpack_from('<HBIB', b, o); o += 8
+            out[c] = [struct.unpack_from('<BIIH', b, o + 11 * j)[1::2] for j in range(k)]; o += 11 * k
+    return out
+import hashlib
+KIT = [(p, n) for n, p in inv.tienda_propia()[10020]]
+chk(ver != struct.pack('<I', 0x10) and pedir(0x40, b'')[5:9] == ver, '14/41 anuncia la version nueva')
+chk(precios(lista)[10020] == KIT, 'el kit sale con sus precios')
+inv.catalogo()['grabadas'][hashlib.md5(struct.pack('<3H', *lista)).hexdigest()] = [(bytes(5) + bytes([0x10, 0, 0, 0, 0])).ljust(16, b'\0').hex()]
+chk(precios(lista) == {10020: KIT}, 'a una respuesta grabada se le suma el kit')
+inv.quitar(con, N, 10020, 99); con.execute('UPDATE inv_monedas SET saldo=5000 WHERE nombre=?', (N,))
+b = pedir(0x04, art(10020, 3, 2700)); r = con.execute('SELECT dias, es_cantidad FROM inv_items WHERE nombre=? AND codigo=10020', (N,)).fetchone()
+chk(b[0] == 0 and tuple(r) == (3, 1) and inv.monedas(con, N)['saldo'] == 2300, 'comprar 3 kits: 3 unidades por 2.700 de Cash')
+inv.agregar(con, N, 3007, 7)
+inv._mejoras['armas']['3007'] = [1, 5, 8, 11]
+b = pedir(0x20, uid(3007) + bytes(8) + uid(10020) + struct.pack('<H', 10020))
+chk(b[0] == 0 and puestas(3007) == (1, 5, 8, 11) and con.execute('SELECT dias FROM inv_items WHERE nombre=? AND codigo=10020', (N,)).fetchone()[0] == 2, 'usar un kit comprado: 4 mejoras y quedan 2')
 print('TODO BIEN' if not fallos else f'FALLOS {fallos}')
 sys.exit(bool(fallos))

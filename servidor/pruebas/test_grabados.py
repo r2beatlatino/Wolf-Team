@@ -23,6 +23,7 @@ spec.loader.exec_module(ll)
 import type3_cipher as t3
 import eventos as ev
 import inventario as inv
+inv._propia = {}                                     # se compara con el real, que no vende nada nuestro
 
 fallos = 0
 

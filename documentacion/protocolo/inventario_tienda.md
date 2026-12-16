@@ -645,6 +645,11 @@ Mejoras de armas (mira, láser, silenciador…): 185 armas admiten 4. `extraer_d
 (`mejoras_armas.json`, no va al repo). Se pagan con Gold y el precio depende de los días del arma: más de 60, más de 30, más
 de 7, más de 1, o menos. Quitarlas no devuelve Gold. Suben los WP del arma.
 
+**Kit de mejora (Full up kit, 10020).** El juego pide su precio, pero el real nunca lo contesta: sin precio no aparece en la
+tienda. Lo vendemos nosotros, en Cash, con los precios de `servidor/tienda_propia.json`. El juego guarda los precios en
+`IP_KSG.dat` con la versión (u32 en el byte 5 de 14/3f y de 14/41) y solo los vuelve a pedir si cambia: por eso la versión
+sale del contenido de ese archivo.
+
 EX-Items que aplica el servidor al acabar la partida (porcentajes de la descripción del juego): GP Plus 30 %, GP Plusx2 60 %,
 Gold Plus 30 %, Plus Combo 30 % de los dos, Plus Combo Ultimate 100 %, Power User Ticket y Power Plus Combo 50 %.
 Penalty Zero: abandonar no cuenta como derrota. Los de efecto dentro de la partida (reaparición, invulnerabilidad, lobos)
