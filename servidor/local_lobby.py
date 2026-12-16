@@ -83,10 +83,10 @@ def principal_resequenced(capture_dir, port=39702):
         ack_tpl = (0x00, 0x3f, 0x14)
     b0, b1, b2 = ack_tpl
     def ack_make(s):
-        return t3.encrypt_message(b0, b1, b2, s & 0xff, ACK_BODY)
+        return t3.encrypt_message(b0, b1, b2, s, ACK_BODY)
     def make_push(idx, s):
         pb0, pb1, pb2, pbody = pushes[idx % len(pushes)]
-        return t3.encrypt_message(pb0, pb1, pb2, s & 0xff, pbody)
+        return t3.encrypt_message(pb0, pb1, pb2, s, pbody)
     return groups, seq, ack_make, (make_push if pushes else None)
 
 

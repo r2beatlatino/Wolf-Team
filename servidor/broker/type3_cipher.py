@@ -15,8 +15,8 @@ Funcion F (la 'modificacion' respecto al Blowfish estandar):
   con b3..b0 = bytes de X (alto->bajo); S0..S3 en +0x48/+0x448/+0x848/+0xc48.
 
 Cabecera de 8 bytes (post-transformada, la que se valida):
-  b0=token  b1=subcampo  b2=version(0x11 Broker / 0x13 Principal)  b3=secuencia
-  b4=0  b5=len/16 bajo  b6=len/16 alto  b7=checksum=sum(b0..b6)&0xff
+  b0=token  b1=subcampo  b2=version(0x11 Broker / 0x13 Principal)  b3=secuencia (byte bajo)
+  b4=secuencia (byte alto)  b5=len/16 bajo  b6=len/16 alto  b7=checksum=sum(b0..b6)&0xff
 Transformada (tras descifrar la cabecera): for i in 7..1: h[i]^=~(2*h[i-1])&0xff.
 No imprime la clave. El contexto se lee de disco."""
 import os, struct, sys
@@ -100,10 +100,12 @@ def checksum_ok(p8):
     return len(p8) >= 8 and (sum(p8[:7]) & 0xff) == p8[7]
 
 def make_header(b0, b1, b2, seq, body_len):
-    """Construye la cabecera POST-transformada con checksum correcto."""
+    """Construye la cabecera POST-transformada con checksum correcto.
+    La secuencia son 2 bytes: tras la 255 va la 256 (00 01). Si se repite la 0, el cliente descarta TODO
+    lo que llegue despues sin avisar (15/12: cuentas paradas al recibir 256 mensajes)."""
     assert body_len % 16 == 0
     n = body_len // 16
-    h = bytes([b0 & 0xff, b1 & 0xff, b2 & 0xff, seq & 0xff, 0, n & 0xff, (n >> 8) & 0xff, 0])
+    h = bytes([b0 & 0xff, b1 & 0xff, b2 & 0xff, seq & 0xff, (seq >> 8) & 0xff, n & 0xff, (n >> 8) & 0xff, 0])
     h = bytearray(h); h[7] = sum(h[:7]) & 0xff
     return bytes(h)
 
