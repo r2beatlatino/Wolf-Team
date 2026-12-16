@@ -395,6 +395,44 @@ def _pl_udp(p):
 # puertos big-endian). El servidor la pone en la ficha de cada jugador como 12 bytes:
 # [ip de apoyo 4][puerto 2][ip privada 4][puerto 2]. En local (misma PC/LAN) usamos la
 # direccion PRIVADA en ambos lugares para que los juegos se encuentren directo.
+# ---- OTRA PC DE LA CASA: sin WinDivert, su juego va directo a la IP de esta PC (la pone jugar.py en su server.txt).
+# Los mensajes que le dicen a que servidor conectarse llevan la IP del Veterano en binario: 11/01 y 11/05 (entrada),
+# 13/01, 13/09 y 05/0c (principal). A una conexion de otra PC se le pone la IP por la que entro; a las de esta, nada.
+IP_VETERANO = bytes([149, 34, 50, 94])
+CON_IP = {(0x11, 0x01), (0x11, 0x05), (0x13, 0x01), (0x13, 0x09), (0x05, 0x0c)}
+
+
+def ip_para(writer):
+    """IP de esta PC vista desde la conexion (4 bytes), o None si el juego esta en esta misma PC."""
+    try:
+        lejos, aqui = (writer.get_extra_info(k)[0] for k in ('peername', 'sockname'))
+        if lejos.startswith('127.') or lejos == aqui:
+            return None
+        return bytes(int(x) for x in aqui.split('.'))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def con_ip(b2, b1, body, ip):
+    return bytes(body).replace(IP_VETERANO, ip) if ip and (b2, b1) in CON_IP else body
+
+
+def cable_con_ip(cable, ip):
+    """Lo mismo con mensajes ya cifrados (la entrada contesta los grabados tal cual)."""
+    if not ip:
+        return cable
+    t3 = _load_type3(); out, o = b'', 0
+    while o < len(cable):
+        m = t3.decrypt_message(cable[o:])
+        if not m or not m['checksum_ok'] or o + m['total'] > len(cable):
+            return out + cable[o:]
+        h, trozo = m['header'], cable[o:o + m['total']]
+        nuevo = con_ip(h[2], h[1], m['body'], ip)
+        out += trozo if nuevo == m['body'] else t3.encrypt_message(h[0], h[1], h[2], h[3] | h[4] << 8, nuevo)
+        o += m['total']
+    return out
+
+
 def udp_field_from_hello(hello):
     """12 bytes de direccion UDP para la ficha, desde el 12/00 del cliente."""
     if not hello or len(hello) < 12:
@@ -1573,6 +1611,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         seq = 0; buf = b''; en_grupos = True; idx = {}; respuestas = 0; latidos = 0
         last_push = time.time()
         user = {'name': None, 'room': None}
+        ip = ip_para(writer)                     # None: el juego esta en esta PC
 
         def send_resp(b0, b2, b1, body):
             nonlocal seq
@@ -1607,7 +1646,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                                 body = pr.perfil_con_podio(db.db, pr.perfil_con_pride(db.db, user['name'], body))
                         except Exception as e:
                             emit({'t': time.time(), 'ev': 'perfil_pride_ERROR', 'error': repr(e)})
-            body = rewrite_pid(body, b2, b1, pid)
+            body = con_ip(b2, b1, rewrite_pid(body, b2, b1, pid), ip)
             writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
             if b2 == 0x16 and b1 == 0x01:          # y cuales de esas salas estan jugando (16/2b, como en vivo)
                 # (15/12) El aviso "jugando" solo les llegaba a los que ya estaban en el lobby cuando empezo
@@ -1622,7 +1661,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         def push(b0, b2, b1, body):   # empuje CRUDO; usable desde otra conexion
             nonlocal seq
             try:
-                writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
+                writer.write(t3.encrypt_message(b0, b1, b2, seq, con_ip(b2, b1, body, ip))); seq += 1
             except Exception:
                 pass
         def al_lobby():                          # listas que pide el juego al volver de una sala
@@ -2405,7 +2444,7 @@ async def stub_service(port, replies, session_dir, name, ordered=True, host='127
                     log.write(data); log.flush()
                     emit({'t': time.time(), 'ev': 'recv', 'bytes': len(data), 'hex': data.hex()})
                     if idx < len(replies):
-                        writer.write(replies[idx]); await writer.drain()
+                        writer.write(cable_con_ip(replies[idx], ip_para(writer))); await writer.drain()
                         emit({'t': time.time(), 'ev': 'reply', 'idx': idx, 'bytes': len(replies[idx])})
                         idx += 1
                     else:

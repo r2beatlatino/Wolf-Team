@@ -3,6 +3,8 @@
     python jugar.py                      ventana: estado del servidor, un boton "Jugar" por cuenta
     python jugar.py CuentaA01 CuentaB02  abre esas cuentas directo (sin ventana)
     python jugar.py --captura            guarda una captura de la pantalla (y la deja copiada)
+    python jugar.py --para-otra-pc DIR   arma en DIR lo que se copia a otra PC de la casa para jugar contra esta
+                                         (documentacion/DOS_PC.md)
 
 CAPTURAS: con el juego al frente, Impr Pant y Win+Shift+S no responden (el juego se queda con el teclado;
 la imagen no esta bloqueada: medido el 15/12, GetWindowDisplayAffinity = 0). Con la ventana de este
@@ -27,6 +29,7 @@ import ctypes.wintypes as W
 import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -45,6 +48,8 @@ MUTEX = 'SoftnyxWolfTeam.gme'
 CONTRASENA = 'local'          # el servidor local no la comprueba
 CANAL = '0'          # 0 = el primer servidor de la lista (el que desvia el servidor local); 1 = BATALLA DE PRUEBA (puerto 40715)
 GRABACION_DEFECTO = 'proxy-game-20261117-123605-A1'
+PUERTO_RANKING = 19780
+IP_VETERANO = '149.34.50.94'          # la que trae de fabrica el server.txt del juego
 
 
 # ----------------------------------------------------------------- configuracion
@@ -66,7 +71,8 @@ def guardar_config(cfg):
 
 
 def carpeta_juego(cfg):
-    return cfg.get('juego') or JUEGO_DEFECTO
+    junto = os.path.join(RAIZ, 'WolfVeterano')          # en la otra PC, el juego va dentro de esta carpeta
+    return cfg.get('juego') or (junto if os.path.isfile(os.path.join(junto, EXE)) else JUEGO_DEFECTO)
 
 
 def cuentas(cfg):
@@ -85,6 +91,32 @@ def cuentas(cfg):
 
 
 # ----------------------------------------------------------------- servidor local
+def ip_valida(texto):
+    return bool(re.fullmatch(r'(\d{1,3}\.){3}\d{1,3}', texto or '')) and all(int(x) < 256 for x in texto.split('.'))
+
+
+def ip_de_esta_pc():
+    """La IP de esta PC en la red de casa (no se envia nada: Windows solo elige por donde saldria), o None."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('192.0.2.1', 9))
+        ip = s.getsockname()[0]
+        return None if ip.startswith(('127.', '0.')) else ip
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def responde(ip):
+    """¿Contesta el servidor de la otra PC? Se prueba el puerto del ranking: en los del juego contaria como un jugador."""
+    try:
+        socket.create_connection((ip, PUERTO_RANKING), timeout=1.5).close()
+        return True
+    except OSError:
+        return False
+
+
 def servidor_arriba():
     """¿Alguien escucha en el puerto 39701? Se mira la tabla de Windows (sin conectarse: cada conexion de
     prueba le llegaba a la entrada del servidor como un jugador mas)."""
@@ -246,6 +278,35 @@ def preparar_regalos(juego):
         return f'No se pudo acomodar la caja de regalos ({e}).'
 
 
+SERVER_TXT = os.path.join('Img', 'wt_interface', 'attributes', 'server', 'server.txt')
+
+
+def preparar_servidor(juego, ip):
+    """A que IP se conecta el juego. Con `ip` (la otra PC) se escribe en su server.txt y el original queda en
+    server.txt.veterano; sin ella se devuelve el original. En la PC del servidor no se toca: lo desvia WinDivert."""
+    p = os.path.join(juego, SERVER_TXT)
+    copia = p + '.veterano'
+    try:
+        if not ip:
+            if os.path.isfile(copia):
+                os.replace(copia, p)
+            return ''
+        if not ip_valida(ip):
+            return f'"{ip}" no es una IP. Tiene que ser como 192.168.1.10.'
+        with open(p, 'rb') as f:
+            actual = f.read()
+        nuevo = re.sub(rb'(?m)^(\s*IP\s*=\s*)"[^"]*"', lambda m: m.group(1) + b'"' + ip.encode() + b'"', actual)
+        if nuevo != actual:
+            if not os.path.isfile(copia):
+                with open(copia, 'wb') as f:
+                    f.write(actual)
+            with open(p, 'wb') as f:
+                f.write(nuevo)
+        return ''
+    except OSError as e:
+        return f'No se pudo preparar la conexion ({e.strerror}).'
+
+
 def ventana_de(pid):
     """La ventana principal del juego (clase 'Softnyx') del proceso `pid`, o None."""
     res = []
@@ -315,7 +376,7 @@ def entorno_ventana(cfg, n, cuenta=''):
     return {'WT_VENTANA': '1' if cfg.get('ventana', True) else '0', 'WT_ANCHO': str(ancho), 'WT_ALTO': str(alto),
             'WT_X': str(x), 'WT_Y': str(y), 'WT_MARCO': '1' if cfg.get('marco', True) else '0',
             'WT_SIEMPRE_ACTIVO': '1', 'WT_SIN_TUTORIAL': '0' if cfg.get('tutorial') else '1',
-            'WT_RANKING': 'http://127.0.0.1:19780/?' + urllib.parse.urlencode({'cuenta': cuenta})}
+            'WT_RANKING': f"http://{cfg.get('servidor') or '127.0.0.1'}:{PUERTO_RANKING}/?" + urllib.parse.urlencode({'cuenta': cuenta})}
 
 
 # ----------------------------------------------------------------- abrir el juego sin quedarse con el proceso
@@ -380,7 +441,7 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     abiertos = juegos_abiertos()
     for pid in abiertos:                               # por si alguna copia se abrio por otro lado
         cerrar_mutex(pid)
-    problema = preparar_dll(juego) or preparar_regalos(juego)
+    problema = preparar_dll(juego) or preparar_regalos(juego) or preparar_servidor(juego, cfg.get('servidor'))
     if problema:
         aviso(problema)
     numero = hueco_libre(cfg, abiertos)
@@ -408,6 +469,45 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     else:
         threading.Thread(target=vigilar, daemon=True).start()
     return p
+
+
+# ----------------------------------------------------------------- otra PC de la casa
+BAT = '@echo off\r\ncd /d "%~dp0"\r\nstart "" python\\pythonw.exe jugar.py\r\n'
+LEEME_OTRA = '''WOLF TEAM EN ESTA PC (el servidor esta en la otra)
+
+1. Copia la carpeta del juego, WolfVeterano, DENTRO de esta carpeta (al lado de JUGAR.bat).
+2. En la otra PC, levanta el servidor con "Levantar servidor".
+3. Aqui, abre JUGAR.bat. Arriba tiene que decir "Servidor: funcionando".
+   Si cambio la IP de la otra PC, escribela en la casilla "IP del servidor" y pulsa Guardar.
+4. Escribe el nombre de tu cuenta y pulsa "Jugar con otra cuenta". No uses la misma cuenta en las dos PC a la vez.
+5. La primera vez, Windows pregunta si deja que el juego use la red: pulsa Permitir. Sin eso no se veran en la partida.
+
+Las dos PC tienen que estar en la misma red de casa. No conviertas esto en un servidor de internet: no comprueba
+contrasenas.
+'''
+
+
+def para_otra_pc(destino, ip=None):
+    """Arma en `destino` lo que necesita la otra PC: este programa, su d3d9.dll, Python y la IP de esta PC. El juego no
+    se copia (lo copia cada uno). No lleva cuentas, base de datos ni grabaciones."""
+    ip = ip or ip_de_esta_pc()
+    if not ip:
+        raise OSError('no encuentro la IP de esta PC: ¿esta conectada a la red de casa?')
+    if os.path.exists(destino) and os.listdir(destino):
+        raise OSError(f'la carpeta {destino} ya existe y no esta vacia')
+    os.makedirs(os.path.join(destino, 'datos'), exist_ok=True)
+    os.makedirs(os.path.join(destino, 'cliente', 'd3d9'))
+    shutil.copy2(os.path.abspath(__file__), os.path.join(destino, 'jugar.py'))
+    shutil.copy2(DLL_NUESTRO, os.path.join(destino, 'cliente', 'd3d9', 'd3d9.dll'))
+    shutil.copytree(sys.base_prefix, os.path.join(destino, 'python'), ignore=shutil.ignore_patterns(
+        'site-packages', 'test', '__pycache__', 'Doc', 'include', 'libs', 'Scripts', 'idlelib', 'ensurepip', '*.pdb'))
+    with open(os.path.join(destino, 'datos', 'jugar.json'), 'w', encoding='utf-8') as f:
+        json.dump({'servidor': ip}, f, indent=1)
+    with open(os.path.join(destino, 'JUGAR.bat'), 'w', newline='') as f:
+        f.write(BAT)
+    with open(os.path.join(destino, 'LEEME.txt'), 'w', encoding='utf-8-sig') as f:
+        f.write(LEEME_OTRA)
+    return ip
 
 
 # ----------------------------------------------------------------- capturas
@@ -532,6 +632,18 @@ def ventana():
     lbl = ttk.Label(fila_srv, textvariable=estado, width=34); lbl.grid(row=0, column=0, sticky='w')
     b_srv = ttk.Button(fila_srv, text='Levantar servidor', command=lambda: levantar_servidor(cfg.get('grabacion')))
     b_srv.grid(row=0, column=1, padx=(8, 0))
+    ip = tk.StringVar(value=cfg.get('servidor', ''))
+
+    def guardar_ip():
+        v = ip.get().strip()
+        if v and not ip_valida(v):
+            aviso('Esa IP no es valida. Tiene que ser como 192.168.1.10.'); return
+        cfg['servidor'] = v; guardar_config(cfg)
+        aviso(f'Se juega en el servidor de {v}.' if v else 'Se juega en el servidor de esta PC.')
+    fila_ip = ttk.Frame(fila_srv); fila_ip.grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
+    ttk.Label(fila_ip, text='IP del servidor (vacio = esta PC):', foreground='#666').grid(row=0, column=0)
+    ttk.Entry(fila_ip, textvariable=ip, width=15).grid(row=0, column=1, padx=6)
+    ttk.Button(fila_ip, text='Guardar', command=guardar_ip).grid(row=0, column=2)
 
     ttk.Label(m, text='Cuentas', font=('Segoe UI', 10, 'bold')).grid(row=1, column=0, sticky='w', pady=(12, 4))
     lista = ttk.Frame(m); lista.grid(row=2, column=0, sticky='we')
@@ -597,12 +709,21 @@ def ventana():
 
     ttk.Label(m, textvariable=aviso_txt, foreground='#1a5fb4', wraplength=380).grid(row=7, column=0, sticky='w', pady=(12, 0))
 
-    def tic():
-        arriba = servidor_arriba()
-        estado.set('● Servidor local: funcionando' if arriba else '○ Servidor local: apagado')
+    def pintar_estado(otra, arriba):
+        if otra != (cfg.get('servidor') or ''):
+            return                                       # la IP cambio mientras se probaba
+        donde = f'Servidor en {otra}' if otra else 'Servidor local'
+        estado.set(f'● {donde}: funcionando' if arriba else f'○ {donde}: ' + ('no contesta' if otra else 'apagado'))
         lbl.configure(foreground='#2e7d32' if arriba else '#b3261e')
-        b_srv.state(['disabled'] if arriba else ['!disabled'])
-        raiz.after(2000, tic)
+        b_srv.state(['disabled'] if arriba or otra else ['!disabled'])
+
+    def tic():
+        otra = cfg.get('servidor') or ''
+        if otra:                                         # puede tardar: en otro hilo, para no congelar la ventana
+            threading.Thread(target=lambda: raiz.after(0, pintar_estado, otra, responde(otra)), daemon=True).start()
+        else:
+            pintar_estado('', servidor_arriba())
+        raiz.after(5000 if otra else 2000, tic)
     pintar_cuentas(); tic()
     raiz.mainloop()
 
@@ -613,10 +734,21 @@ def main():
         return ventana()
     if nombres == ['--captura']:
         print('Captura:', capturar()); return
+    if nombres[0] == '--para-otra-pc':
+        if len(nombres) < 2:
+            sys.exit('Falta la carpeta: python jugar.py --para-otra-pc C:\\WolfOtraPC')
+        try:
+            ip = para_otra_pc(nombres[1])
+        except OSError as e:
+            sys.exit(f'No se pudo armar: {e}')
+        print(f'Listo: {nombres[1]} (servidor en {ip}). Copiala a la otra PC junto con la carpeta del juego; mira su LEEME.txt.')
+        return
     cfg = leer_config()
     if 'tamano' not in cfg and len(nombres) + len(juegos_abiertos()) > 2:
         cfg['tamano'] = [640, 480]                     # con mas de 2 cuentas: 4 en cuadricula sin encimarse
-    if not servidor_arriba():
+    if cfg.get('servidor') and not responde(cfg['servidor']):
+        print(f"El servidor de {cfg['servidor']} no contesta: levantalo en la otra PC.")
+    elif not cfg.get('servidor') and not servidor_arriba():
         print('El servidor local esta apagado: levantalo con "python jugar.py" (boton) o servidor/launcher.py --no-game.')
     for n in nombres:
         if jugar(n, cfg, esperar=True) is None:

@@ -26,6 +26,8 @@ escribiría en la base real (`servidor/datos/cuentas_local.db`); `probar_nada_pr
 | test_conquest.py | Conquest: banderas, 5 rondas, empate y abandono (contra PERFILES) |
 | test_destruccion.py | Destrucción: bomba, desactivar, eliminación, tiempo, cambio de lado (contra DESTRUCCION) |
 | test_grabados.py | eventos del día, cantidades 14/28 y armas de sala 14/4d (contra DESTRUCCION y PERFILES) |
+| test_votacion_caceria.py | Cacería de Wolf (4 jugadores, rondas, cambio de lado, tiempo) y votación para expulsar |
+| test_otra_pc.py | Jugar desde otra PC de la casa: IP del servidor, server.txt y carpeta de `--para-otra-pc` |
 | test_icehold.py | Ice Hold (congelar, revivir, tiempo, 5 rondas) y aviso de Cacería (contra MODOS3, 3 jugadores) |
 | test_observador.py | observador, iniciar sin rival y 16/86 (contra la grabación del 21/11 15:49) |
 | test_reglas_permanentes.py | reglas propias de sala y personajes permanentes |

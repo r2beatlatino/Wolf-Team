@@ -33,6 +33,10 @@ Programado contra grabaciones reales, pero **nadie lo jugó todavía** en el ser
 | Destrucción (bomba, desactivar, cambio de lado) | 2–4 cuentas | 🟡 |
 | Ice Hold (congelar, revivir, entrar tarde congelado) | 3–4 cuentas | 🟡 |
 | Cacería de Wolf: aviso con menos de 4 Listos | 3 cuentas | 🟡 |
+| Cacería de Wolf: partida entera (rondas sin revivir, cambio de lado) | 4 cuentas, 2 contra 2 | 🟡 |
+| Votación para expulsar | 4 cuentas en partida; la que pide necesita el artículo Kick Vote (10039) | 🟡 |
+| ONE A DAY: ver la oferta y comprarla con Gold o con Cash | 1 cuenta | 🟡 |
+| Dos PC en la misma casa ([DOS_PC.md](DOS_PC.md)) | 2 PC, una partida | ⬜ |
 | Observador | Entra desde la lista de salas, mira la partida y vuelve a la sala al terminar (esto último, falta verlo jugando) | 🟡 |
 | Reglas de sala en el título ([SE], [R10-30]) | Sala con etiqueta y una cuenta fuera de rango | 🟡 |
 | Mensajería: conectar, agregar, chat privado, borrar | 2 cuentas | 🟡 (arreglada el 15/12; prueba automática ✅, falta verla en el juego) |
@@ -84,15 +88,15 @@ Hay que decidir qué es **imprescindible** para lanzar y qué puede venir despu�
 | Qué | ¿Imprescindible? | Cómo se consigue | Estado |
 |---|---|---|---|
 | Invitar a sala | Sí | Programado y probado en el juego (15/12) | ✅ |
-| Votación para expulsar | Sí | Grabar | ❌ |
+| Votación para expulsar | Sí | Leída del cliente y programada; la mayoría que hace falta es SUPUESTO | 🟡 probada aparte, falta verla en el juego |
 | Ranking general y personal | Sí | Página local propia (`ranking_web.py`) | 🟡 probado aparte, falta verlo en el juego |
 | Ruleta navideña (14/50 a 14/61) | Sí | Leída del cliente; premios y precios reales, probabilidades nuestras (`ruleta.json`) | 🟡 probada aparte, falta verla en el juego |
-| Cacería de Wolf jugada (4 o más) | Sí (es uno de los 6 modos) | Grabar con 4 personas | ❌ |
+| Cacería de Wolf jugada (4 o más) | Sí (es uno de los 6 modos) | Programada con lo que dice el cliente; tiempo agotado y cambio de lado son SUPUESTOS | 🟡 probada aparte, falta verla en el juego |
 | Mochila y caja de suministros en partida | Revisar si se usa en el Veterano | Grabar | ❌ |
 | Mejorar arma | Sí (existe en el Veterano) | Leído del cliente y probado en el juego | ✅ |
-| Forja | Sí (existe en el Veterano) | Grabar | ❌ |
+| Forja ("Item Forge") | Sí (existe en el Veterano) | Es la misma ventana que la ruleta (`ruleta.py`): el cliente no tiene otra | 🟡 probada aparte, falta verla en el juego |
 | Retos que aún no se cuentan: Asesino, Wolfking, Arrojar, Santa Claus | No | Saber qué avisa el juego | ❌ |
-| ONE A DAY | Sí (existe en el Veterano) | Grabar | ❌ |
+| ONE A DAY | Sí (existe en el Veterano) | Leída del cliente; duración y unidades son SUPUESTOS | 🟡 probada aparte, falta verla en el juego |
 | Premio de los eventos (cómo se entrega) | Sí si hay eventos | Grabar | ❌ |
 | Cuenta GM (insignia y comandos) | Sí, para moderar | Grabar o inventar comandos propios | ❌ |
 | Pride: logo, memo, escudos, batallas, ladder | Después | Grabar | ❌ |
