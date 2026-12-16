@@ -504,8 +504,29 @@ def es_caceria(rc):
 #   El que entra a la partida empezada (16/1c) entra congelado hasta que lo revivan (B, 15:05:37 -> 15:06:43).
 # CACERIA DE WOLF (0x80): con menos de 4 listos (contando al master) el 16/18 responde 16/19 a3, 16/19 ab
 #   y el aviso real "Caceria: se necesitan al menos 4 jugadores LISTOS para iniciar (hay N)." (MODOS3 15:14:42).
+#   La partida NO esta grabada. Del juego (0x3278b0): un equipo es humano y el otro lobo, "(Red)humanos vs(Blue)lobo".
+#   Es por rondas sin revivir: gana el que elimina al otro. SUPUESTO: al acabar el tiempo gana el equipo con mas
+#   vivos y, si empatan, los humanos; los lados se cambian tras la ronda N-1 como en Destruccion (si no, los
+#   mismos serian lobos toda la partida).
 CACERIA_MINIMO = 4
+CACERIA_HUMANOS = 1                  # equipo rojo; el azul (2) es el lobo
 AVISO_CACERIA = 'Caceria: se necesitan al menos 4 jugadores LISTOS para iniciar (hay {}).'
+
+
+# ---------------------------------------------------------------- VOTACION PARA EXPULSAR
+# Leido del cliente (nunca grabada). Numeros = los de los jugadores en la partida.
+#   16/66 [objetivo][motivo]  pedir (motivo 4 = el juego solo, por mala conexion)
+#   16/67 [0][quien pide][objetivo][motivo] a todos: empieza, 10 s. Error: 16/67 [codigo] solo al que pide.
+#   16/68 [objetivo][0 a favor / 1 en contra / 2 abstencion]  ->  16/69 [0][objetivo][favor][contra][abst] a todos
+#   16/6b [0][objetivo][1 expulsado / 0 no][favor][contra][abst] a todos; 16/6d [0][motivo] al expulsado, ya en el lobby.
+# El juego exige 4 jugadores y el articulo 10039 ("Kick Vote", gasta 1) y solo deja votar al equipo del objetivo.
+# SUPUESTO: el que pide cuenta como voto a favor y hace falta mas de la mitad de los companeros del objetivo.
+VOTO_SEG = 10.0
+VOTO_MINIMO = 4
+VOTO_ARTICULO = 10039
+VOTO_AUTOMATICO = 4
+VOTO_NO, VOTO_EN_CURSO, VOTO_YA_RECHAZADO, VOTO_FALTA_GENTE = 0xce, 0xcf, 0xd0, 0xd1
+VOTO_PAUSA_AVISO = 3.0               # SUPUESTO: lo que tarda el juego en volver al lobby
 
 
 def rondas_para_ganar(rc):
@@ -1256,6 +1277,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             if rm.get('bomba') is None:        # sin bomba plantada: gana el defensor
                 fin_de_ronda(tit, rm, 3 - lado_a(rm))
             return
+        if rm.get('caceria'):                  # SUPUESTO: mas vivos; si empatan, los humanos
+            v = vivos_por_equipo(rm)
+            hum = humanos_de(rm)
+            fin_de_ronda(tit, rm, hum if v[hum] >= v[3 - hum] else 3 - hum)
+            return
         if rm.get('icehold'):                  # gana el equipo con menos congelados
             cong = rm.setdefault('congelados', set())
             n1 = sum(1 for o in congelados_de(rm, 1) if o in cong)
@@ -1287,6 +1313,98 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
     def cola_de(rm):
         """Lista (numero, equipo) de los jugadores de la sala para el 16/23 y el 16/25."""
         return [(asignar_idx(rm, o), asignar_slot(rm, o)[0]) for o in orden(rm) if not es_obs(rm, o)]
+
+    def humanos_de(rm):
+        """Caceria: el rojo es siempre el humano; en el cambio de lado los que cambian son los jugadores."""
+        return CACERIA_HUMANOS
+
+    def vivos_por_equipo(rm):
+        v = {1: 0, 2: 0}
+        for o in rm.get('vivos') or ():
+            if o in rm.get('members', {}) and not es_obs(rm, o):
+                eq = asignar_slot(rm, o)[0]
+                v[eq] = v.get(eq, 0) + 1
+        return v
+
+    def ganador_por_bajas(rm):
+        """Destruccion y Caceria: equipo que gana la ronda porque el otro ya no tiene vivos, o None."""
+        if rm.get('entre_rondas') or rm.get('terminada') or not rm.get('jugando'):
+            return None
+        v = vivos_por_equipo(rm)
+        if rm.get('destruccion'):
+            atq = lado_a(rm)
+            if not v[3 - atq]:
+                return atq                     # defensores eliminados
+            return 3 - atq if not v[atq] and rm.get('bomba') is None else None   # atacantes, sin bomba
+        if rm.get('caceria'):
+            return 2 if not v[1] else 1 if not v[2] else None
+        return None
+
+    # ---- VOTACION PARA EXPULSAR (formato arriba, junto a VOTO_SEG)
+    def votantes(rm, objetivo):
+        eq = asignar_slot(rm, objetivo)[0]
+        return [o for o in en_partida(rm) if o != objetivo and asignar_slot(rm, o)[0] == eq]
+
+    def voto_error(rm, quien, objetivo, motivo):
+        """Codigo de error del 16/67, o None si se puede votar."""
+        dentro = en_partida(rm)
+        if (not rm.get('jugando') or rm.get('terminada') or quien not in dentro or objetivo not in dentro
+                or quien == objetivo or motivo > 5 or len(dentro) < VOTO_MINIMO
+                or asignar_slot(rm, quien)[0] != asignar_slot(rm, objetivo)[0]):
+            return VOTO_NO
+        if rm.get('voto'):
+            return VOTO_EN_CURSO
+        if rm['members'][objetivo] in rm.get('votos_rechazados', ()):
+            return VOTO_YA_RECHAZADO
+        mios = len(votantes(rm, objetivo)) + 1
+        if len(dentro) - 2 * mios >= 2:        # el juego tampoco deja si ya son 2 menos que el rival
+            return VOTO_FALTA_GENTE
+        return None
+
+    def voto_cuenta(v):
+        c = list(v['votos'].values())
+        return bytes([c.count(0), c.count(1), c.count(2)])
+
+    def voto_empezar(tit, rm, quien, objetivo, motivo):
+        v = {'objetivo': objetivo, 'nro': asignar_idx(rm, objetivo), 'motivo': motivo, 'votos': {quien: 0}}
+        rm['voto'] = v
+        a_todos(rm, 0x16, 0x67, bytes([0, asignar_idx(rm, quien), v['nro'], motivo]).ljust(16, b'\x00'))
+        a_todos(rm, 0x16, 0x69, (bytes([0, v['nro']]) + voto_cuenta(v)).ljust(16, b'\x00'))
+        v['reloj'] = asyncio.get_event_loop().call_later(VOTO_SEG, voto_cerrar, tit, rm)
+        emit({'t': time.time(), 'ev': 'voto_inicio', 'sala': tit, 'objetivo': v['nro'], 'motivo': motivo})
+
+    def voto_poner(rm, quien, nro, voto):
+        v = rm.get('voto')
+        if not v or nro != v['nro'] or voto > 2 or quien not in votantes(rm, v['objetivo']):
+            return
+        v['votos'][quien] = voto
+        a_todos(rm, 0x16, 0x69, (bytes([0, nro]) + voto_cuenta(v)).ljust(16, b'\x00'))
+
+    def voto_cerrar(tit, rm):
+        """A los 10 s: resultado a todos y, si salio a favor, el objetivo vuelve al lobby."""
+        v = rm.pop('voto', None)
+        if v is None:
+            return
+        obj = v['objetivo']
+        sigue = obj in en_partida(rm) and rm.get('jugando') and not rm.get('terminada')
+        cuenta = voto_cuenta(v)
+        fuera = bool(sigue and cuenta[0] * 2 > len(votantes(rm, obj)) and cuenta[0] > cuenta[1])
+        a_todos(rm, 0x16, 0x6b, (bytes([0, v['nro'], 1 if fuera else 0]) + cuenta).ljust(16, b'\x00'))
+        emit({'t': time.time(), 'ev': 'voto_fin', 'sala': tit, 'objetivo': v['nro'], 'expulsado': fuera,
+              'votos': list(cuenta)})
+        if not sigue:
+            return
+        nombre = rm['members'][obj]
+        if not fuera:
+            rm.setdefault('votos_rechazados', set()).add(nombre)
+            return
+        rm.setdefault('expulsados', set()).add(nombre)          # no vuelve a entrar mientras dure la partida
+        quitar_de_sala(obj, avisar_al_que_sale=True)
+        c = conns.get(obj)
+        if c:
+            c['al_lobby']()
+            asyncio.get_event_loop().call_later(
+                VOTO_PAUSA_AVISO, c['push'], 0x00, 0x16, 0x6d, bytes([0, v['motivo']]).ljust(16, b'\x00'))
 
     def congelados_de(rm, equipo):
         return [o for o in rm.get('members', {}) if asignar_slot(rm, o)[0] == equipo]
@@ -1324,7 +1442,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             return
         rm['entre_rondas'] = True
         a_todos(rm, 0x16, 0x27, make_round_end_body(rm['ronda'] + 1, ganador, sc, lado_a(rm)))
-        cambia = (rm.get('destruccion') and not rm.get('cambiado')
+        cambia = ((rm.get('destruccion') or rm.get('caceria')) and not rm.get('cambiado')
                   and rm['ronda'] == rm.get('rondas', 5) - 1)
 
         def arrancar():
@@ -1352,7 +1470,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         asyncio.get_event_loop().call_later(PAUSA_RONDA, nueva)
 
     def cambio_de_lado(tit, rm):
-        """Destruccion: rojo y azul se intercambian (real 23:16:12 y 23:20:57)."""
+        """Destruccion y Caceria: rojo y azul se intercambian (real en Destruccion, 23:16:12 y 23:20:57)."""
         sc = rm.setdefault('score', {1: 0, 2: 0})
         a_todos(rm, 0x16, 0x59, make_side_swap_body(sc.get(1, 0), sc.get(2, 0)))
         part = rm.get('part') or {}
@@ -1426,6 +1544,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             equipos = {rm['slots'][o][0] for o in en_partida(rm) if o in rm.get('slots', {})} & {1, 2}
             if len(equipos) < 2:
                 terminar_partida(tit, rm, 'abandono')
+            elif c in (rm.get('vivos') or ()):           # se fue el ultimo vivo de su equipo: la ronda acaba
+                rm['vivos'].discard(c)
+                gan = ganador_por_bajas(rm)
+                if gan:
+                    fin_de_ronda(tit, rm, gan)
         u = conns.get(c, {}).get('user')
         if u is not None:
             u['room'] = None
@@ -1502,7 +1625,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                 writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
             except Exception:
                 pass
-        conns[cid] = {'push': push, 'user': user}
+        def al_lobby():                          # listas que pide el juego al volver de una sala
+            send_resp(0x00, 0x15, 0x03, b'')
+            send_resp(0x00, 0x16, 0x01, b'')
+
+        conns[cid] = {'push': push, 'user': user, 'al_lobby': al_lobby}
         _ctx = {}
 
         def ctx():
@@ -1778,6 +1905,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                               'nro': asignar_idx(rm, cid), 'miembros': [j[0] for j in jugadores(rm)]})
                         aviso_jugadores(rm)                      # los del lobby ven +1 jugador (16/29)
                         motivo = motivo_regla(tit, user['name'])  # REGLAS PROPIAS (reglas_sala.py)
+                        if rm.get('jugando') and user['name'] in rm.get('expulsados', ()):
+                            motivo = 'Te expulsaron por votacion: podras entrar cuando termine esta partida.'
                         if motivo:
                             quitar_de_sala(cid, avisar_al_que_sale=True)   # como la expulsion real (KICK)
                             push(0x00, 0x13, 0x0f, make_system_notice(motivo))
@@ -1925,7 +2054,13 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         rm['conquest'] = es_conquest(rm.get('rc'))
                         rm['destruccion'] = es_destruccion(rm.get('rc'))
                         rm['icehold'] = es_icehold(rm.get('rc'))
-                        rm['por_rondas'] = rm['conquest'] or rm['destruccion'] or rm['icehold']
+                        rm['caceria'] = es_caceria(rm.get('rc'))
+                        rm['por_rondas'] = rm['conquest'] or rm['destruccion'] or rm['icehold'] or rm['caceria']
+                        for k in ('votos_rechazados', 'expulsados'):
+                            rm.pop(k, None)
+                        v_ = rm.pop('voto', None)
+                        if v_ is not None:
+                            v_['reloj'].cancel()
                         rm['congelados'] = set(); rm['entrando'] = set()
                         rm['ronda'] = 1; rm['rondas'] = rondas_para_ganar(rm.get('rc'))
                         rm['banderas'] = {}; rm['entre_rondas'] = False; rm.pop('ganador_ronda', None)
@@ -2005,18 +2140,10 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                               'marcador': dict(sc), 'marcas': b[2:11].hex()})
                         _seg, pts = room_time_points(rm.get('rc'))
                         activa = not rm.get('entre_rondas') and not rm.get('terminada')
-                        if rm.get('destruccion'):
-                            vivos = rm.setdefault('vivos', set(rm['members']))
+                        if rm.get('destruccion') or rm.get('caceria'):
                             if vc is not None and activa:
-                                vivos.discard(vc)
-                            quedan = {asignar_slot(rm, o)[0] for o in vivos if o in rm['members']}
-                            atq = lado_a(rm)
-                            gan = None
-                            if activa:
-                                if (3 - atq) not in quedan:
-                                    gan = atq                  # defensores eliminados
-                                elif atq not in quedan and rm.get('bomba') is None:
-                                    gan = 3 - atq              # atacantes eliminados sin bomba
+                                rm.setdefault('vivos', set(rm['members'])).discard(vc)
+                            gan = ganador_por_bajas(rm)
                             if gan:
                                 fin_de_ronda(tit, rm, gan, previo=marcador)
                             else:
@@ -2044,6 +2171,30 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                                 terminar_partida(tit, rm, 'puntos')
                             elif rm.get('muerte_subita') and sc.get(1, 0) != sc.get(2, 0):
                                 terminar_partida(tit, rm, 'muerte_subita')   # desempate -> gana
+                        continue
+
+                    if op == (0x16, 0x66) and rm is not None:  # VOTACION PARA EXPULSAR: pedirla
+                        b = cuerpo(wire)
+                        nro, motivo = (b[0], b[1]) if len(b) > 1 else (0xff, 0xff)
+                        obj = next((o for o in rm['members'] if asignar_idx(rm, o) == nro), None)
+                        err = voto_error(rm, cid, obj, motivo)
+                        if err is None and motivo != VOTO_AUTOMATICO:
+                            inv = next((m for m in MODULOS if m.__name__ == 'inventario'), None)
+                            if inv is not None and user['name']:
+                                with db._lock:
+                                    if not inv.quitar(db.db, user['name'], VOTO_ARTICULO, 1):
+                                        err = VOTO_NO              # no tiene el articulo
+                        if err is not None:
+                            push(0x00, 0x16, 0x67, bytes([err]).ljust(16, b'\x00'))
+                            emit({'t': time.time(), 'ev': 'voto_rechazado', 'cid': cid, 'codigo': err})
+                        else:
+                            voto_empezar(tit, rm, cid, obj, motivo)
+                        continue
+
+                    if op == (0x16, 0x68) and rm is not None:  # VOTACION: un voto
+                        b = cuerpo(wire)
+                        if len(b) > 1:
+                            voto_poner(rm, cid, b[0], b[1])
                         continue
 
                     if op == (0x16, 0x62) and rm is not None:  # ICE HOLD: revivir

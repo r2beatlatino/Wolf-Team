@@ -55,7 +55,8 @@ programar · ❌ ni grabado ni programado. Las reglas de cada modo: [modos_y_ran
 | Comparar, rendimiento, información de artículo (itemcompare, itemperformance, iteminfo) | ✅ (lo dibuja el cliente) |
 | Cambiar a permanente (permanetitemchangeinfo), ampliar ranuras de personaje (characterslotextension) | 📼 ranura extra comprada / ❌ |
 | Personajes permanentes NUESTROS (personajes_permanentes.json, hacer_permanente.py) | 🟡 |
-| Mejorar arma y forja (itemupgrade*, wolfforge*) | ❌ existe en el Veterano online (usuario, 21/11): grabar |
+| Mejorar arma (itemupgrade*) | ✅ |
+| Forja ("Item Forge", WForgeSection): es la ventana de la ruleta, 14/50 a 14/61 (`ruleta.py`) | 🟡 programada; falta verla en el juego |
 | Hitbox grande (bighitbox*) | ❌ |
 
 ## 6. Tienda
@@ -63,7 +64,7 @@ programar · ❌ ni grabado ni programado. Las reglas de cada modo: [modos_y_ran
 |---|---|
 | Tienda Cash y WC, paquetes, recomprar (shop, shoppropertypage, wolfpackage*) | ✅ |
 | EX ITEM, cajas Lucky/Jackpot (exitemshoppropertypage) | ✅ |
-| ONE A DAY (onedayshoppropertypage) | ❌ existe en el Veterano online (usuario, 21/11): grabar |
+| ONE A DAY (onedayshoppropertypage) | 🟡 programada (leída del cliente); falta verla en el juego |
 | Premium / VIP lounge / mejores compradores (premiumshoppage, viplounge/*) | ➖ el cliente trae las pantallas, pero no aparece en el Veterano online (visto por el usuario 21/11): no se mapea |
 | Carrito y "comprar ya" (basket*, buynow*) | ➖ no aparece en el Veterano online (usuario, 21/11) |
 | Regalar desde la tienda (giftreceiverinputbox, giftreceiverconfirmbox) | 🟡 (el Veterano lo tiene desactivado) |
@@ -74,14 +75,14 @@ programar · ❌ ni grabado ni programado. Las reglas de cada modo: [modos_y_ran
 | Qué | Estado |
 |---|---|
 | Sala, listo, equipos, expulsar, master (game section, kickwindow) | ✅ |
-| Votación para expulsar (kickprocesswindow) | ❌ |
+| Votación para expulsar (kickprocesswindow) | 🟡 programada (leída del cliente); falta verla en el juego |
 | Partida Deathmatch: marcador, reloj, kills, fin, resultados (hudscore, hudtimer, gameresultwindowdlg) | ✅ |
 | Conquest: banderas, rondas, empate, abandono (hudstartround, hudwinloss) | 🟡 programado (igual a la grabación byte a byte); falta verlo en el juego |
 | Destrucción: bomba, rondas, cambio de lado | 🟡 grabado y programado; falta verlo en el juego |
 | EX-Conquest (igual que Conquest, modo 0x41) | 🟡 grabado y programado; falta verlo en el juego |
 | Ice Hold: congelar, revivir, eliminación, tiempo; entrar a partida empezada | 🟡 grabado (3 jugadores) y programado; falta verlo en el juego |
 | Cacería de Wolf: aviso "se necesitan al menos 4 listos" | 🟡 programado |
-| Cacería de Wolf jugada (4 o más) | ❌ (grabar). Hero y CTF no existen en el Veterano online |
+| Cacería de Wolf jugada (4 o más) | 🟡 programada (leída del cliente); falta verla en el juego. Hero y CTF no existen en el Veterano online |
 | Mochila y caja de suministros (hudbackpack, hud_supplybox), Power Master (hudpowermaster) | ❌ |
 | Espectador / observador (hudobserve, hudcontestobserver): entrar como observador, mirar la partida | 🟡 grabado (21/11 15:49) y programado; falta verlo en el juego |
 | Iniciar sin rival: 16/19 a3 + ab (no empieza) | 🟡 grabado y programado |
@@ -99,4 +100,4 @@ programar · ❌ ni grabado ni programado. Las reglas de cada modo: [modos_y_ran
 
 ## Prioridad sugerida
 1. Ver Conquest en el juego → 2. grabar Destrucción, Ice Hold, Hero y CTF → 3. invitar a sala y votación de expulsión
-→ 4. pride: logo, memo, escudos → 5. ranking → 6. ONE A DAY → 7. mejorar arma / forja → 8. ladder e IA.
+→ 4. pride: logo, memo, escudos → 5. ranking → 6. ladder e IA.
