@@ -172,7 +172,7 @@ def cerrar_mutex(pid):
 
 def juegos_abiertos():
     out = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {EXE}', '/FO', 'CSV', '/NH'], capture_output=True,
-                         text=True, creationflags=0x08000000).stdout
+                         text=True, errors='replace', creationflags=0x08000000).stdout
     return [int(l.split('","')[1]) for l in out.splitlines() if l.startswith(f'"{EXE}')]
 
 
