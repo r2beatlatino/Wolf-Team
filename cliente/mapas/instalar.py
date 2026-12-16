@@ -12,11 +12,17 @@ import importlib, mmap, os, re, shutil, struct, subprocess, sys
 import formato as F, ventisca as V
 import extraer_datos as E
 
-# orden: sitio en la lista del menu. Camaras: (ojo, mira, angulo) de la imagen del menu y de la de carga. noche: cielo oscuro.
-MAPAS = [dict(clave='ice_strike', nombre='Ice Strike', modulo='ventisca', id=106, texto=11054, orden=2, noche=False,
+# orden: sitio en la lista del menu. Camaras: (ojo, mira, angulo) de la imagen del menu y de la de carga. cielo: niebla, arriba y horizonte.
+MAPAS = [dict(clave='ice_strike', nombre='Ice Strike', modulo='ventisca', id=106, texto=11054, orden=2, cielo=None,
               menu=((0, 1050, -2030), (0, 60, 320), 92), carga=((-1450, 4650, -4800), (-90, -240, -90), 50)),
-         dict(clave='torre_tormenta', nombre='Torre Tormenta', modulo='torre', id=107, texto=11055, orden=3, noche=True,
-              menu=((1620, 560, -560), (-300, 330, 60), 88), carga=((-1500, 4300, -4600), (-60, -200, -60), 50))]
+         dict(clave='torre_tormenta', nombre='Torre Tormenta', modulo='torre', id=107, texto=11055, orden=3, cielo=((22, 28, 40), (10, 14, 24), (44, 56, 76)),
+              menu=((1620, 560, -560), (-300, 330, 60), 88), carga=((-1500, 4300, -4600), (-60, -200, -60), 50)),
+         dict(clave='helipuerto', nombre='Helipuerto', modulo='helipuerto', id=108, texto=11056, orden=4, cielo=((30, 54, 54), (20, 36, 38), (96, 140, 138)),
+              menu=((-1250, 620, -1250), (150, 120, 150), 80), carga=((-1500, 4300, -4600), (-60, -200, -60), 50)),
+         dict(clave='azotea', nombre='Azotea', modulo='azotea', id=109, texto=11057, orden=5, cielo=((22, 28, 46), (10, 13, 26), (40, 52, 88)),
+              menu=((-1300, 420, -1500), (150, 60, 200), 80), carga=((-1500, 4300, -4600), (-60, -200, -60), 50)),
+         dict(clave='piramide', nombre='Pirámide', modulo='piramide', id=110, texto=11058, orden=6, cielo=((206, 160, 118), (96, 104, 136), (240, 176, 112)),
+              menu=((-1150, 560, -2100), (60, 330, 0), 82), carga=((-1500, 4300, -4600), (-60, -200, -60), 50))]
 CARPETA = os.path.join(V.RAIZ, 'datos', 'mapas'); RESPALDO = os.path.join(CARPETA, 'respaldo', 'stringtable.dat')
 ATR, CARGA, TEXTOS = 'wt_interface/attributes/map/mapattribute.txt', 'wt_interface/attributes/map/maploadattributes.txt', 'servernotice/stringtable.dat'
 IMAGENES = dict(menu='map/{}', sala='map/br_map_death/{}', mini='map/mini/mini_{}', carga='loading/ld_map_{}', titulo='loading/ld_title_{}')
@@ -139,7 +145,7 @@ def imagenes(c, m, lee):
     from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
     import vista
     out = {}; nombre = c['nombre'].upper()
-    if c['noche']: vista.NB, vista.CIELO = vista.np.array([22., 28, 40]), ([10., 14, 24], [44., 56, 76])
+    if c['cielo']: vista.NB, vista.CIELO = vista.np.array(c['cielo'][0], float), c['cielo'][1:]
     # La del menu: solo se ve la esquina de 406 x 119. Sin letras, como las demas: el nombre lo pone el juego
     f = vista.render(m, lee, *c['menu'], 812, 238, False).convert('RGBA')
     f = ImageEnhance.Contrast(ImageEnhance.Color(f).enhance(1.5)).enhance(1.15)
@@ -198,7 +204,7 @@ def main():
     for r, b in sale.items():
         os.makedirs(os.path.dirname(ruta(r)), exist_ok=True)
         with open(ruta(r), 'wb') as f: f.write(b)
-    print(' y '.join(m['nombre'] for m in MAPAS) + f' instalados ({len(sale)} archivos). Cierra y abre el juego: salen en Deathmatch.')
+    print(', '.join(m['nombre'] for m in MAPAS) + f' instalados ({len(sale)} archivos). Cierra y abre el juego: salen en Deathmatch.')
 
 
 if __name__ == '__main__': main()
