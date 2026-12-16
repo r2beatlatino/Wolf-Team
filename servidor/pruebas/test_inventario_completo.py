@@ -117,6 +117,12 @@ chk(precios(lista) == {10020: KIT}, 'a una respuesta grabada se le suma el kit')
 inv.quitar(con, N, 10020, 99); con.execute('UPDATE inv_monedas SET saldo=5000 WHERE nombre=?', (N,))
 b = pedir(0x04, art(10020, 3, 2700)); r = con.execute('SELECT dias, es_cantidad FROM inv_items WHERE nombre=? AND codigo=10020', (N,)).fetchone()
 chk(b[0] == 0 and tuple(r) == (3, 1) and inv.monedas(con, N)['saldo'] == 2300, 'comprar 3 kits: 3 unidades por 2.700 de Cash')
+kits = lambda: con.execute('SELECT dias FROM inv_items WHERE nombre=? AND codigo=10020', (N,)).fetchone()[0]
+avisos.clear(); ctx = Ctx(nombre=N, pid=b'\1\2', con=con, lock=threading.Lock(), push=lambda a, b, c: sal.append(((a, b), c)), aviso=avisos.append); s0 = inv.monedas(con, N)['saldo']
+chk(inv.comando(ctx, '!kit') and '!kit 3 (2700 Cash)' in avisos[-1] and inv.comando(ctx, '!kit 2') and kits() == 3 and inv.monedas(con, N)['saldo'] == s0, '!kit sin una cantidad valida: precios y no cobra')
+chk(inv.comando(ctx, '!kit 1') and kits() == 4 and inv.monedas(con, N)['saldo'] == s0 - 1000, '!kit 1: compra directa')
+chk(inv.comando(ctx, '!kit 5') and kits() == 4 and 'suficiente' in avisos[-1] and not inv.comando(ctx, 'hola kit'), 'sin Cash: aviso y no cobra')
+inv.quitar(con, N, 10020, 1)
 inv.agregar(con, N, 3007, 7)
 inv._mejoras['armas']['3007'] = [1, 5, 8, 11]
 b = pedir(0x20, uid(3007) + bytes(8) + uid(10020) + struct.pack('<H', 10020))

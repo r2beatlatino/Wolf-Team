@@ -648,7 +648,8 @@ de 7, más de 1, o menos. Quitarlas no devuelve Gold. Suben los WP del arma.
 **Kit de mejora (Full up kit, 10020).** El juego pide su precio, pero el real nunca lo contesta: sin precio no aparece en la
 tienda. Lo vendemos nosotros, en Cash, con los precios de `servidor/tienda_propia.json`. El juego guarda los precios en
 `IP_KSG.dat` con la versión (u32 en el byte 5 de 14/3f y de 14/41) y solo los vuelve a pedir si cambia: por eso la versión
-sale del contenido de ese archivo.
+sale del contenido de ese archivo. El botón TIENDA del aviso solo abre la tienda (EX ITEM), sin decir al
+servidor qué se busca; para comprarlo directamente está `!kit 1`, `!kit 3` o `!kit 5` en el chat.
 
 EX-Items que aplica el servidor al acabar la partida (porcentajes de la descripción del juego): GP Plus 30 %, GP Plusx2 60 %,
 Gold Plus 30 %, Plus Combo 30 % de los dos, Plus Combo Ultimate 100 %, Power User Ticket y Power Plus Combo 50 %.

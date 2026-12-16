@@ -1130,6 +1130,32 @@ def _no_disponible(b1):
     return h
 
 
+def comando(ctx, texto):
+    """!kit 1 / 3 / 5 en el chat: compra el kit de mejora sin pasar por la tienda. El boton TIENDA del aviso "No hay
+    ningun kit de mejora" solo abre la tienda (cliente, 0x23f4ad) y no manda nada que diga que se busca un kit."""
+    partes = texto.lower().split()
+    if not partes or partes[0] not in ('!kit', '/kit'):
+        return False
+    precios = {n: p for n, p in tienda_propia().get(10020, [])}
+    n = int(partes[1]) if len(partes) == 2 and partes[1].isdecimal() else 0
+    if n not in precios:
+        _aviso(ctx, 'Kit de mejora: ' + ', '.join(f'!kit {k} ({p} Cash)' for k, p in precios.items()) if precios
+               else 'El kit de mejora no esta a la venta.')
+        return True
+
+    def f(con, nombre):
+        r = _comprar(con, nombre, 10020, n, 1, precios[n])
+        return (r['items'][0]['dias'], _cuerpos_refresco(con, nombre)) if r else None
+    r = _con_lock(ctx, f)
+    if r is None:
+        _aviso(ctx, f'No tienes Cash suficiente: hacen falta {precios[n]}.')
+        return True
+    for x in r[1]:
+        ctx.push(*x)
+    _aviso(ctx, f'Compraste {n} kit(s) de mejora por {precios[n]} Cash. Tienes {r[0]}.')
+    return True
+
+
 OPS = {
     (0x14, 0x18): h_caducados,
     (0x14, 0x74): h_arma_recogida,
