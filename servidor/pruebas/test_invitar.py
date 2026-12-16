@@ -96,6 +96,20 @@ async def main():
     await A.send(msg(0x15, 0x22, b'')); ra = await A.rd()
     chk(bool(get(ra, 0x15, 0x23)) and not get(await B.rd(), 0x15, 0x27), 'un pedido roto no invita a nadie ni rompe nada')
     chk(ll.tipo_de_entrada(bytes([1, 0, 6]) + '123'.encode('utf-16-le') + bytes([2])) == 2, 'observar una sala con clave')
+    # INICIO RAPIDO (16/08): real 27/11 01:44:07 = 16/07 + 16/05 + 14/4d
+    await B.send(msg(0x16, 0x0a, bytes(16))); await B.rd(); await A.rd()
+    await B.send(msg(0x16, 0x08, b'')); rb = await B.rd(); ra = await A.rd()
+    chk([(x[0], x[1]) for x in rb][:3] == [(0x16, 0x07), (0x16, 0x05), (0x14, 0x4d)], 'inicio rapido: entra, en el orden del real',
+        [f'{x[0]:02x}/{x[1]:02x}' for x in rb])
+    chk(bool(get(ra, 0x16, 0x07)), 'el que estaba ve llegar al del inicio rapido')
+    await B.send(msg(0x16, 0x0a, bytes(16))); await A.send(msg(0x16, 0x0a, bytes(16))); await A.rd(); await B.rd()
+    await B.send(msg(0x16, 0x08, b'')); rb = await B.rd()
+    chk(bool(get(rb, 0x13, 0x0f)) and not get(rb, 0x16, 0x05), 'inicio rapido sin salas: avisa')
+    s1 = {'members': {1: 'a'}, 'rc': {'pw': bytes([2, 49, 0]), 'rest': bytes(15) + b'\x10'}}
+    s2 = {'members': {1: 'a', 2: 'b'}, 'rc': {'pw': b'\0', 'rest': bytes(15) + b'\x02'}}
+    s3 = {'members': {1: 'a'}, 'rc': {'pw': b'\0', 'rest': bytes(15) + b'\x10'}, 'jugando': True}
+    chk(ll.sala_para_entrar({'clave': s1, 'llena': s2}, 9) is None and ll.sala_para_entrar({'clave': s1, 'x': s3}, 9)[0] == 'x',
+        'inicio rapido: ni salas con clave ni llenas')
     for c in (A, B):
         c.w.close()
     srv.close(); await srv.wait_closed()

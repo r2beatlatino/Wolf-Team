@@ -696,6 +696,17 @@ def tipo_de_entrada(b):
     p = 3 + b[2] if b and len(b) > 2 else 0
     return b[p] if 0 < p < len(b) else 0
 
+def sala_para_entrar(rooms, cid):
+    """INICIO RAPIDO (16/08): (titulo, sala) sin contraseña y con lugar. Primero las que esperan, y de esas la mas
+    llena. None si no hay. Que sala elige el real no se sabe: solo hay una grabada (27/11 01:44:07)."""
+    def sirve(r):
+        rc = r.get('rc') or {}
+        tope = rc['rest'][15] if len(rc.get('rest') or b'') > 15 else 16
+        jug = len(r.get('members', {})) - len(r.get('observadores', ()))
+        return cid not in r.get('members', {}) and len(rc.get('pw') or b'\0') <= 1 and 0 < jug < (tope or 16)
+    libres = [(t, r) for t, r in rooms.items() if sirve(r)]
+    return min(libres, key=lambda x: (bool(x[1].get('jugando')), -len(x[1]['members'])), default=None)
+
 def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None, jugando=False):
     """GENERA el estado de una sala (b2=16 b1=05) con los jugadores REALES, en orden de
     numero de jugador. Cabecera: `00 [estado 01=esperando] [nro del MASTER] [nro de SALA] 00`.
@@ -1637,10 +1648,15 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             emit({'t': time.time(), 'ev': 'invitacion', 'cid': cid, 'a': destino})
                         continue
 
-                    if op == (0x16, 0x06):                     # UNIRSE (byte 0 = numero de sala)
-                        body = cuerpo(wire)
+                    rapido = op == (0x16, 0x08)                # INICIO RAPIDO: igual que unirse, elige el servidor
+                    if rapido and sala_para_entrar(rooms, cid) is None:
+                        push(0x00, 0x13, 0x0f, make_system_notice('No hay ninguna sala con lugar. Crea una.'))
+                        emit({'t': time.time(), 'ev': 'rapido_sin_sala', 'cid': cid})
+                        continue
+                    if op == (0x16, 0x06) or rapido:           # UNIRSE (byte 0 = numero de sala)
+                        body = b'' if rapido else cuerpo(wire)
                         want = body[0] if body else None
-                        target = next(((t, r) for t, r in rooms.items() if r.get('no') == want
+                        target = sala_para_entrar(rooms, cid) if rapido else next(((t, r) for t, r in rooms.items() if r.get('no') == want
                                        and cid not in r.get('members', {})), None)
                         if target is None:   # respaldo: cualquier sala donde no este
                             target = next(((t, r) for t, r in rooms.items()
@@ -1657,8 +1673,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         asignar_idx(rm, cid); asignar_slot(rm, cid)
                         user['room'] = tit
                         mi_info = info_de(rm, cid); st = estado(tit, rm)
+                        if rapido:                               # en el inicio rapido la ficha va primero (real)
+                            push(0x00, 0x16, 0x07, mi_info)
                         push(0x00, 0x16, 0x05, st)               # al que entra: la sala + su ficha
-                        push(0x00, 0x16, 0x07, mi_info)          # (mismo orden que el real en KICK)
+                        if not rapido:
+                            push(0x00, 0x16, 0x07, mi_info)      # (mismo orden que el real en KICK)
                         push(0x00, 0x14, 0x4d, make_room_weapons_body(True))
                         for oc in orden(rm):                     # y como estan los demas (Listo)
                             if oc != cid and rm.get('ready', {}).get(oc):
