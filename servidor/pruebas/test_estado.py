@@ -1,5 +1,6 @@
 """Prueba del servidor CON ESTADO sin el juego: dos clientes simulados.
 A (CuentaB02) crea una sala; B (CuentaA01) pide la lista y debe VER la sala de A."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))

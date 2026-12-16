@@ -9,6 +9,7 @@ Genera (no van al repo: son datos del juego, ver CONTRIBUIR.md):
   articulos.json        codigo -> nombre, grupo, icono, si se compra por cantidad, opciones del catalogo 14/3f
   paquetes.json         paquete -> [[articulo, dias_o_cantidad], ...]           (setitemdata.dat)
   tienda_completa.json  codigo -> moneda (Cash/WC/0) y precios por 1/7/30 dias (shopdata.dat)
+  mejoras_armas.json    arma -> sus 4 mejoras (mira, laser...), y mejora -> precios en Gold y WP (upgradedata.dat)
   tienda_pestanas.json  codigo -> pestana de la tienda y si se ve (shopdata.dat)
 
 catalogo_14_3f.json NO sale del cliente (es la respuesta del servidor real) y debe estar ya en la carpeta.
@@ -71,7 +72,8 @@ def _leer(m, off, us):
 def leer_atributos(xfs):
     f = open(xfs, 'rb'); m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     idx = _indice(m)
-    nombres = ['weapontext.dat', 'exitemtext.dat', 'setitemdata.dat', 'exitemdata.dat', 'weapondata.dat', 'shopdata.dat']
+    nombres = ['weapontext.dat', 'exitemtext.dat', 'setitemdata.dat', 'exitemdata.dat', 'weapondata.dat', 'shopdata.dat',
+               'upgradedata.dat', 'oneadayshop.dat']
     return {n: _leer(m, *idx['root/wt_attributes/' + n]) for n in nombres}
 
 
@@ -106,6 +108,41 @@ PESTANAS = {1: 'ARMA > Primaria', 2: 'ARMA > Secundaria', 3: 'ARMA > Rango corto
             16: 'SETS > Set de arma', 17: 'SETS > Set total', 20: 'SETS > Personaje', 22: 'POWER UP > Bolsa (WC)'}
 REG_TIENDA = 354             # shopdata.dat: registros de 354 B, [u32 idx][u32 codigo][u8 moneda 1=Cash 4=WC 0=nada]...
 PRECIOS = {'Cash': 90, 'WC': 234, '0': 90}   # u32 por 1/7/30 dias desde ese offset (SUPUESTO para moneda 0)
+
+
+def mejoras_armas(a):
+    """weapondata: registro = [codigo u32][10 B][L nombre][4 B][L icono] y, 186 B despues, 4 x u32 con sus mejoras.
+    upgradedata: [codigo u32][1 u32]...; en +207 cinco precios u32 (mas de 60 dias, 30, 7, 1 y el resto) y en +227 los WP.
+    Comprobado con el juego abierto: 663 de 663 precios y las 185 armas."""
+    y, u = a['weapondata.dat'], a['upgradedata.dat']
+    armas = {}
+    for m in re.finditer(re.escape(struct.pack('<H', 6) + 'normal'.encode('utf-16le')), y):
+        o = m.end() + 4
+        o += 2 + 2 * struct.unpack_from('<H', y, o)[0]
+        for d in (186, 188):                         # 188 solo en 8601 y 8602
+            v = struct.unpack_from('<4I', y, o + d)
+            if all(0 < x < 0x10000 for x in v):      # las granadas llevan 1 0 0 0: no son mejoras
+                armas[str(struct.unpack_from('<I', y, m.start() - 14)[0])] = list(v)
+                break
+    mejoras, o = {}, 0
+    for c in sorted({x for v in armas.values() for x in v if x}):
+        o = u.index(struct.pack('<II', c, 1), o)
+        mejoras[str(c)] = {'precios': list(struct.unpack_from('<5I', u, o + 207)), 'wp': u[o + 227]}
+        o += 200
+    return armas, mejoras
+
+
+def oferta_del_dia(a):
+    """oneadayshop: registros de 16 B [codigo][desde][hasta][dia del mes], sorteo sobre 10000 (el juego no lo lee: lo
+    usa el servidor). Precios de la oferta: shopdata +338 en Gold y +342 en Cash (leido del juego abierto)."""
+    o, s = a['oneadayshop.dat'], a['shopdata.dat']
+    precios = {struct.unpack_from('<I', s, i + 4)[0]: struct.unpack_from('<2I', s, i + 338) for i in range(0, len(s), REG_TIENDA)}
+    dias = {}
+    for i in range(0, len(o), 16):
+        c, desde, hasta, dia = struct.unpack_from('<4I', o, i)
+        if all(precios.get(c, (0, 0))) and hasta > desde:      # 14018-14020 no estan en la tienda de este juego
+            dias.setdefault(str(dia), []).append([c, hasta - desde, *precios[c]])
+    return dias
 
 
 def generar(a, cat):
@@ -158,7 +195,12 @@ def generar(a, cat):
         tienda[c] = {'moneda': mon, 'precios': {k: v for k, v in precios.items() if v}}
         pest[c] = {'pestana': PESTANAS.get(r[17], f'pestana {r[17]}'), 'b16': r[16], 'b17': r[17],
                    'tienda': 'WC' if r[8] == 4 else 'Cash', 'b9': r[9]}
+    armas, mejoras = mejoras_armas(a)
     return dict(
+        oferta_del_dia={'descripcion': 'ONE A DAY: dia del mes -> [[codigo, peso en el sorteo, precio en Gold, precio en Cash], ...]',
+                        'articulos': oferta_del_dia(a)},
+        mejoras_armas={'descripcion': 'arma -> 4 mejoras; mejora -> precios en Gold segun los dias del arma '
+                                      '(>60, >30, >7, >1, resto) y WP', 'armas': armas, 'mejoras': mejoras},
         paquetes={'descripcion': 'paquete (decimal) -> [[codigo_item, dias_o_cantidad], ...] (setitemdata.dat); nombres = exitemtext.dat',
                   'fuente': 'wolf.xfs Root/wt_attributes/setitemdata.dat (extraer_datos.py)', 'paquetes': paq, 'nombres': nombres},
         articulos={'descripcion': 'codigo -> nombre (weapontext/exitemtext), grupo por rango de codigo (PROBABLE), icono, '
@@ -184,7 +226,7 @@ def main():
     os.makedirs(salida, exist_ok=True)
     for n, t in tablas.items():
         json.dump(t, open(os.path.join(salida, n + '.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    print('→ listo:', ', '.join(f'{n} ({len(t.get("articulos") or t.get("paquetes"))})' for n, t in tablas.items()))
+    print('→ listo:', ', '.join(f'{n} ({len(t.get("articulos") or t.get("paquetes") or t.get("armas"))})' for n, t in tablas.items()))
 
 
 if __name__ == '__main__':

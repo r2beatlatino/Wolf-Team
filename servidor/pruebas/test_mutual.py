@@ -1,5 +1,6 @@
 """Parte 2: A crea sala, B se une (16/06). Verifica que B recibe 16/05 con A+B,
 y que A recibe un empuje 16/05 con A+B (se ven mutuamente)."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os, re
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))
@@ -32,6 +33,9 @@ async def rd(reader, dur=0.8):
             out.append((m['header'][2],m['header'][1],m['body'])); buf=buf[m['total']:]
     return out
 
+# los nombres que trae la grabacion de cada uno (base temporal: sin apodos)
+NA, NB = (ll._parse_login_user(enc(l, 0), t3) for l in (loginA, loginB))
+
 async def main():
     g,ns,rmap,ros=ll.principal_responder_data(A1)
     scr=os.path.dirname(os.path.abspath(__file__))
@@ -48,14 +52,14 @@ async def main():
     rB=await rd(rb,0.8)
     estadoB=[body for (b2,b1,body) in rB if (b2,b1)==(0x16,0x05)]
     nB=names(estadoB[-1]) if estadoB else []
-    print('B al unirse recibe 16/05 con jugadores:', [n for n in nB if n in ('CuentaA01','CuentaB02')] or nB)
+    print('B al unirse recibe 16/05 con jugadores:', [n for n in nB if n in (NA, NB)] or nB)
     # A debe haber recibido un empuje 16/05 con A+B
     rA=await rd(ra,0.8)
     # Como el real: A solo recibe la FICHA (16/07) del que entra
     fichas=[body[28:28+body[27]].decode('latin1') for (b2,b1,body) in rA if (b2,b1)==(0x16,0x07)]
     print('A recibe la ficha 16/07 de:', fichas)
-    okB=('CuentaA01' in nB and 'CuentaB02' in nB)
-    okA=any(n in ('CuentaA01','CuentaB02') for n in fichas)
+    okB=(NA in nB and NB in nB)
+    okA=NB in fichas
     print('RESULTADO:', 'OK - A y B se ven mutuamente' if (okA and okB) else f'parcial (B ve ambos={okB}, A ve ambos={okA})')
     for w in (wa,wb): w.close()
     srv.close(); await srv.wait_closed()

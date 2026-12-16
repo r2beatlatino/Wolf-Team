@@ -15,7 +15,8 @@ Peticiones (b2/b1 del cliente -> respuesta):
   17/20 -> 17/21 ceder MASTER        17/22 -> 17/23 expulsar (SUPUESTO: a uno mismo = salir)
   1a/30 -> avisos 13/0f "**" + 17/1f  dar(01)/quitar(00) SUB-MASTER (max 3)
   17/40 -> 17/41 conectados          17/12 -> 17/13 intro/aviso
-  17/14 -> 17/15 + 17/19             17/3e -> 17/3f   17/48 -> 17/49   17/32 (sin respuesta)
+  17/14 -> 17/15 + 17/19             17/3e -> 17/3f   17/32 (sin respuesta)
+  17/48 -> 17/49 CADENA DE PRIDE      17/46 -> 17/47 mi grado en la cadena
   14/86 -> 14/87 marca (12 digitos)  13/1c -> 13/1d buscar jugador por nick
 """
 import struct, time, sqlite3
@@ -56,6 +57,10 @@ CREATE TABLE IF NOT EXISTS pride_solicitudes (
     cuenta   TEXT NOT NULL,
     fecha    TEXT NOT NULL,
     PRIMARY KEY (pride_id, cuenta)
+);
+CREATE TABLE IF NOT EXISTS pride_marcas (
+    num   INTEGER PRIMARY KEY AUTOINCREMENT,
+    marca TEXT NOT NULL UNIQUE
 );
 CREATE TABLE IF NOT EXISTS pride_creaciones (
     cuenta TEXT NOT NULL COLLATE NOCASE,
@@ -125,6 +130,18 @@ def _miembros(con, pid):
     return [dict(r) for r in _q(con, 'SELECT * FROM pride_miembros WHERE pride_id=? '
                                      'ORDER BY (rango=8) DESC, ingreso', (pid,))]
 
+def _num_marca(con, marca):
+    """Numero de la marca (0 = sin marca). En el real cada marca tiene el suyo (803803427906 = 1254) y el juego guarda
+    la imagen por ese numero: la misma marca lleva siempre el mismo y una nueva lleva otro."""
+    if not marca:
+        return 0
+    r = con.execute('SELECT num FROM pride_marcas WHERE marca=?', (marca,)).fetchone()
+    if r is None:
+        con.execute('INSERT INTO pride_marcas (num, marca) SELECT MAX(2000, COALESCE(MAX(num), 0)) + 1, ? FROM pride_marcas', (marca,))
+        con.commit()
+        r = con.execute('SELECT num FROM pride_marcas WHERE marca=?', (marca,)).fetchone()
+    return r[0]
+
 def _subs(con, pid):
     return [r[0] for r in _q(con, 'SELECT cuenta FROM pride_miembros WHERE pride_id=? AND rango=? ORDER BY ingreso',
                              (pid, RANGO_SUB))]
@@ -145,7 +162,8 @@ def _nombre_real(con, nombre):
 
 def _nivel(con, nombre):
     c = _cuenta(con, nombre)
-    return (c.get('nivel') or NIVEL_DEF) & 0xff if c else NIVEL_DEF
+    n = c.get('nivel') if c else None            # el 0 es un nivel de verdad: no es "sin dato" (15/12)
+    return NIVEL_DEF if n is None else int(n) & 0xff
 
 def _x(con, nombre):
     """u32 tras el nivel en los registros (= 14/1d[13:17] en las capturas). SUPUESTO: puntos acumulados."""
@@ -205,7 +223,8 @@ def de(con, nombre):
     if not p:
         return None
     rol = {RANGO_MASTER: 'master', RANGO_SUB: 'sub'}.get(p['rango'], 'miembro')
-    return {'id': p['id'], 'nombre': p['nombre'], 'marca': p['marca'] or '', 'rango': p['rango'], 'rol': rol,
+    return {'id': p['id'], 'nombre': p['nombre'], 'marca': p['marca'] or '', 'marca_num': _num_marca(con, p['marca']),
+            'rango': p['rango'], 'rol': rol,
             'lider': p['lider']}
 
 
@@ -246,21 +265,91 @@ def cuerpo_info(con, p):
     """17/07 (VERIFICADO)."""
     n = len(_miembros(con, p['id']))
     dmin = ESPERA_DISOLUCION // 60 if p.get('disolver_en') else 0
-    core = (b'\0' + struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(p['lider']) + bytes([n & 0xff]) + La(p['marca'])
+    core = (b'\0' + struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(_nick(con, p['lider'])) + bytes([n & 0xff]) + La(p['marca'])
             + b'\0\0' + Lu(p['intro']) + bytes(4) + bytes([dmin]) + La((p.get('disol_fecha') or '') if dmin else ''))
     return _pad(core + bytes(68))
+
+def _nick(con, cuenta):
+    """El nombre que se ve (apodo si tiene). En los mensajes, La = cuenta y Lu = nombre visible: el juego compara el Lu
+    del MASTER con su propio nombre (13/35) para mostrar los botones de administrar."""
+    try:
+        r = con.execute('SELECT apodo FROM cuentas WHERE nombre=? COLLATE NOCASE', (cuenta,)).fetchone()
+    except sqlite3.OperationalError:                 # base sin esa tabla o columna
+        r = None
+    return (r[0] if r else None) or cuenta
+
+PERFIL_FIN_NOMBRE = 99            # 13/35: el pride empieza 99 bytes despues del nombre propio
+# 13/35, bytes 87, 91 y 95 tras el nombre: las marcas que llevan la medalla 1, 2 y 3 (cshell+0x24b530), iguales para
+# todos (real: 1085, 1104, 1231). NO es la marca propia: al ponerla ahi, el pride salia con la medalla "3" (15/12).
+PERFIL_PODIO = 87
+
+def _poner_num(body, tras_nombre, num):
+    o = 2 + body[1] + tras_nombre
+    return body[:o] + struct.pack('<I', num) + body[o + 4:]
+
+def podio(con):
+    """Numeros de marca de los 3 primeros prides, en el orden de la ventana RANK (0 = puesto vacio o pride sin marca:
+    el juego reconoce al pride por ese numero). En el real salen del torneo; aqui, del ranking."""
+    import ranking_web
+    marcas = dict(_q(con, 'SELECT id, marca FROM prides'))
+    n = [_num_marca(con, marcas.get(pid)) for pid, _nom, _n, exp in ranking_web.prides(con)[:3] if exp > 0]
+    return n + [0] * (3 - len(n))
+
+def perfil_con_podio(con, body):
+    """13/35 con las medallas de prides. El juego solo lo pide al entrar: los cambios se ven al volver a entrar."""
+    for i, num in enumerate(podio(con)):
+        body = _poner_num(body, PERFIL_PODIO + 4 * i, num)
+    return body
+
+def perfil_con_pride(con, cuenta, body):
+    """13/35 con el pride propio al final (VERIFICADO GUION2, MASTER y SUB-MASTER; 192 B). Sin esto, el que entra
+    teniendo pride ve la pantalla de "crear pride" (paso el 15/12). Sin pride van ceros (128 B)."""
+    p = _pride_de(con, cuenta)
+    if not p:
+        return body
+    return _pad(body[:2 + body[1] + PERFIL_FIN_NOMBRE] + _bloque_pride(con, p, cuenta, p['aviso']))
+
+
+OTRO_FIN_NOMBRE = 72              # 13/25: el pride empieza 72 bytes despues del nombre
+OTRO_NUM_MARCA = 48               # 13/25: numero de la marca (real: 1255 en InfinityNS, 0 en un pride sin marca)
+
+
+def otro_con_pride(con, cuenta, body):
+    """13/25 (ver a otro jugador) con su pride (VERIFICADO con 3 fichas reales). Antes iba siempre sin pride (15/12).
+    El aviso interno no se le manda a los de fuera: en el real va vacio."""
+    p = _pride_de(con, cuenta)
+    if not p:
+        return body
+    body = _poner_num(body, OTRO_NUM_MARCA, _num_marca(con, p['marca']))
+    return _pad(body[:2 + body[1] + OTRO_FIN_NOMBRE] + _bloque_pride(con, p, cuenta, '') + bytes(18))
+
+
+def _bloque_pride(con, p, cuenta, aviso):
+    # Como lo lee el juego (cshell+0x21bff5): [u32][u8 miembros][La marca][u16][Lu aviso][Lu intro][estado][rango].
+    # La intro es la segunda: en la ficha real es el mismo texto que en 17/07.
+    # Estado: 0 = soy el MASTER, 8 = no lo soy (al ceder el mando, 17/21 pasa de uno a otro: cshell+0x24d3dc); de 10
+    # para arriba se esta cerrando y sigue [La fecha]. Al miembro normal se le mandaba 0: se creia MASTER y le dejaba
+    # registrar la marca (15/12).
+    yo = _es(p['lider'], cuenta)
+    if p.get('disolver_en'):
+        estado = bytes([max(10, ESPERA_DISOLUCION // 60)]) + La(p.get('disol_fecha') or '')
+    else:
+        estado = bytes([0 if yo else 8])
+    cola = (bytes(4) + bytes([len(_miembros(con, p['id'])) & 0xff]) + La(p['marca']) + bytes(2) + Lu(aviso or '') + Lu(p['intro'])
+            + estado + bytes([8 if yo else 0]))      # VERIFICADO sin marca ni intro: MASTER 00 08, SUB-MASTER 08 00
+    return struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(_nick(con, p['lider'])) + cola
 
 # [u32 a][u32 b] de los registros: DESCONOCIDO. Visto (0,1) en el MASTER y casi siempre (1,0) en el resto
 # (CuentaA01 tuvo (0,1) tambien como miembro/solicitante). Usamos MASTER (0,1), resto (1,0).
 def _solicitante(con, uid, fecha_sol):
     a, b = (1, 0)
-    return (La(uid) + Lu(uid) + bytes([_nivel(con, uid)]) + struct.pack('<IIII', _x(con, uid), 0, a, b)
+    return (La(uid) + Lu(_nick(con, uid)) + bytes([_nivel(con, uid)]) + struct.pack('<IIII', _x(con, uid), 0, a, b)
             + La(fecha_sol) + La(_ultima(con, uid)))
 
 def _miembro(con, m, lider):
     a, b = (0, 1) if _es(m['cuenta'], lider) else (1, 0)
     rango = RANGO_MASTER if _es(m['cuenta'], lider) else 0      # VERIFICADO: el SUB-MASTER sigue con 00 aqui
-    return (La(m['cuenta']) + Lu(m['cuenta']) + bytes([_nivel(con, m['cuenta'])])
+    return (La(m['cuenta']) + Lu(_nick(con, m['cuenta'])) + bytes([_nivel(con, m['cuenta'])])
             + struct.pack('<IIII', _x(con, m['cuenta']), 0, a, b) + bytes([rango]) + La(_ultima(con, m['cuenta'])))
 
 def _cola(con, p, quien):
@@ -347,7 +436,8 @@ def h_crear(ctx, body):                              # 17/00
         con.execute('INSERT INTO pride_miembros VALUES (?,?,?,?)', (pid, ctx.nombre, RANGO_MASTER, ahora))
         con.commit()
         resto = _gp(con, ctx.nombre)
-    out = (b'\0' + struct.pack('<I', pid) + Lu(nombre) + Lu(ctx.nombre) + b'\0' + Lu(lema) + b'\x01'
+        yo = _nick(con, ctx.nombre)
+    out = (b'\0' + struct.pack('<I', pid) + Lu(nombre) + Lu(yo) + b'\0' + Lu(lema) + b'\x01'
            + struct.pack('<I', max(0, resto) & 0xffffffff))
     ctx.push(0x17, 0x01, _pad(out))
     _ev(ctx, ev='crear', pride=nombre, id=pid)
@@ -370,9 +460,10 @@ def h_buscar(ctx, body):                             # 17/04 (sin distinguir may
     with _con(ctx) as con:
         rows = _q(con, "SELECT * FROM prides WHERE nombre LIKE ? ESCAPE '\\' ORDER BY id LIMIT 12",
                   ('%' + texto.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%',))
+        rows = [{**dict(p), 'lider_nick': _nick(con, p['lider'])} for p in rows]
     out = b'\0' + bytes(4) + bytes([len(rows)])
     for p in rows:
-        out += struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(p['lider']) + Lu(p['intro'])
+        out += struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(p['lider_nick']) + Lu(p['intro'])
     ctx.push(0x17, 0x05, _pad(out))
 
 def h_solicitar(ctx, body):                          # 17/0a
@@ -442,9 +533,10 @@ def h_info_miembros(ctx, body):                      # 17/34
             ctx.push(0x17, 0x35, bytes(16)); return
         ms = _miembros(con, p['id'])
         nivel = _nivel(con, ctx.nombre)
+        lider, nicks = _nick(con, p['lider']), [_nick(con, m['cuenta']) for m in ms]
     b = (b'\0' + struct.pack('<I', p['id']) + bytes([nivel]) + struct.pack('<I', p['id']) + Lu(p['nombre'])
-         + Lu(p['lider']) + bytes([len(ms)]) + La(p['marca']) + b'\0\0' + Lu(p['intro']) + bytes(75))
-    b += bytes([len(ms)]) + b''.join(La(m['cuenta']) + Lu(m['cuenta']) for m in ms)
+         + Lu(lider) + bytes([len(ms)]) + La(p['marca']) + b'\0\0' + Lu(p['intro']) + bytes(75))
+    b += bytes([len(ms)]) + b''.join(La(m['cuenta']) + Lu(n) for m, n in zip(ms, nicks))
     ctx.push(0x17, 0x35, _pad(b))
 
 def h_ceder(ctx, body):                              # 17/20 [La nuevo MASTER] -> 17/21 (VERIFICADO GUION2)
@@ -459,7 +551,8 @@ def h_ceder(ctx, body):                              # 17/20 [La nuevo MASTER] -
         con.execute('UPDATE pride_miembros SET rango=? WHERE cuenta=? COLLATE NOCASE', (RANGO_MASTER, uid))
         con.execute('UPDATE prides SET lider=? WHERE id=?', (uid, p['id']))
         con.commit()
-    ctx.push(0x17, 0x21, _pad(b'\0' + Lu(uid) + struct.pack('<I', p['id']) + b'\x01'))
+        nick = _nick(con, uid)
+    ctx.push(0x17, 0x21, _pad(b'\0' + Lu(nick) + struct.pack('<I', p['id']) + b'\x01'))
     _ev(ctx, ev='ceder_master', id=p['id'], a=uid)
 
 def h_expulsar(ctx, body):                           # 17/22 [La id] -> 17/23 (VERIFICADO GUION2)
@@ -480,7 +573,8 @@ def h_expulsar(ctx, body):                           # 17/22 [La id] -> 17/23 (V
         else:                                        # SUPUESTO: solo el MASTER expulsa
             _aviso(ctx, 'Solo el MASTER puede expulsar miembros.')
             ctx.push(0x17, 0x23, _pad(b'\x01')); return
-    ctx.push(0x17, 0x23, _pad(b'\0' + La(uid) + Lu(uid) + b'\0' + struct.pack('<I', p['id']) + b'\x01' + Lu(p['nombre'])))
+        nick = _nick(con, uid)
+    ctx.push(0x17, 0x23, _pad(b'\0' + La(uid) + Lu(nick) + b'\0' + struct.pack('<I', p['id']) + b'\x01' + Lu(p['nombre'])))
     _ev(ctx, ev='expulsar', id=p['id'], cuenta=uid)
 
 def h_submaster(ctx, body):                          # 1a/30 [u8 1 dar / 0 quitar][La id] (VERIFICADO GUION2)
@@ -522,6 +616,23 @@ def h_submaster(ctx, body):                          # 1a/30 [u8 1 dar / 0 quita
     ctx.push(0x17, 0x1f, lista)                      # VERIFICADO: la lista refrescada va al que actua
     _ev(ctx, ev='submaster', cuenta=uid, dar=dar)
 
+def comando(ctx, texto):
+    """!submaster ID / !quitarsub ID en el chat: el boton para nombrar SUB-MASTER es del d3d9.dll del Veterano, que
+    en local no se usa. Llama al mismo manejador que 1a/30. True si era un comando."""
+    partes = texto.split()
+    cmd = partes[0][1:].lower() if partes and partes[0][:1] in ('!', '/') else ''
+    if cmd not in ('submaster', 'quitarsub'):
+        return False
+    if len(partes) != 2 or not 1 <= len(partes[1].encode('latin1', 'ignore')) <= 51:
+        _aviso(ctx, 'Pride: !submaster CUENTA (nombrar) o !quitarsub CUENTA (quitar).')
+    else:
+        with _con(ctx) as con:                       # se puede escribir la cuenta o el apodo
+            m = next((m for m in _miembros(con, (_pride_de(con, ctx.nombre) or {'id': 0})['id'])
+                      if partes[1].lower() in (m['cuenta'].lower(), _nick(con, m['cuenta']).lower())), None)
+        uid = (m['cuenta'] if m else partes[1]).encode('latin1', 'ignore')
+        h_submaster(ctx, bytes([1 if cmd == 'submaster' else 0, len(uid)]) + uid)
+    return True
+
 def h_conectados(ctx, body):                         # 17/40
     on = {n.lower() for n in (ctx.conectados() if ctx.conectados else [ctx.nombre])}
     with _con(ctx) as con:
@@ -529,6 +640,38 @@ def h_conectados(ctx, body):                         # 17/40
         ms = [m['cuenta'] for m in _miembros(con, p['id'])] if p else []
     ids = [m for m in ms if m.lower() in on]
     ctx.push(0x17, 0x41, _pad(b'\0' + bytes([len(ids)]) + b''.join(La(i) for i in ids)))
+
+# CADENA DE PRIDE. El juego reparte a los miembros CONECTADOS en filas de 5, 8, 10, 12 y 15 (cshell+0x3813f0): las
+# primeras 5 plazas son grado 4 y las siguientes 3, 2 y 1. Con 5 o menos no hay grado (OFF) y con mas de 35 todos "Bingo".
+FILAS_CADENA = ((5, 4), (8, 3), (10, 2), (12, 1))
+CADENA_OFF, CADENA_BINGO, CADENA_MAX = 0, 100, 50
+
+def _en_cadena(ctx, con):
+    """Miembros conectados, de la ultima plaza del juego a la primera (SUPUESTO: quien entro antes tiene mejor grado)."""
+    p = _pride_de(con, ctx.nombre)
+    mios = {m['cuenta'].lower() for m in _miembros(con, p['id'])} if p else set()
+    return [n for n in (ctx.conectados() if ctx.conectados else [ctx.nombre]) if n.lower() in mios][:CADENA_MAX]
+
+def grado_cadena(puesto, total):
+    """`puesto` desde 0 en el orden en que los pinta el juego."""
+    if total <= 5: return CADENA_OFF
+    if total > 35: return CADENA_BINGO
+    for plazas, grado in FILAS_CADENA:
+        if puesto < plazas: return grado
+        puesto -= plazas
+    return CADENA_OFF
+
+def h_cadena(ctx, body):                             # 17/48 -> [0][n] x [La cuenta][Lu nick][orden u32, de mayor a menor]
+    with _con(ctx) as con:
+        filas = [La(n) + Lu(_nick(con, n)) + struct.pack('<I', i) for i, n in enumerate(_en_cadena(ctx, con))]
+    ctx.push(0x17, 0x49, _pad(b'\0' + bytes([len(filas)]) + b''.join(filas)))
+
+def h_mi_cadena(ctx, body):                          # 17/46 -> [0][?][grado][conectados]
+    with _con(ctx) as con:
+        ms = [n.lower() for n in _en_cadena(ctx, con)]
+    yo = ctx.nombre.lower()
+    grado = grado_cadena(len(ms) - 1 - ms.index(yo), len(ms)) if yo in ms else CADENA_OFF
+    ctx.push(0x17, 0x47, _pad(bytes([0, 0, grado, len(ms)])))
 
 def h_intro(ctx, body):                              # 17/12
     intro, o = _rd_lu(body, 0)
@@ -553,8 +696,12 @@ def h_marca(ctx, body):                              # 14/86
     marca = ''.join(c for c in marca if c.isdigit())[:12]
     with _con(ctx) as con:
         p = _pride_de(con, ctx.nombre)
-        if p and p['rango'] == RANGO_MASTER and len(marca) == 12:
-            con.execute('UPDATE prides SET marca=? WHERE id=?', (marca, p['id'])); con.commit()
+        if not p or p['rango'] != RANGO_MASTER or len(marca) != 12:
+            # SUPUESTO: no hay un rechazo grabado. Con algo distinto de 0 el juego no da la marca por puesta.
+            ctx.push(0x14, 0x87, _pad(b'\x01\x01'))
+            _aviso(ctx, 'Solo el MASTER puede registrar la marca del Pride.')
+            return
+        con.execute('UPDATE prides SET marca=? WHERE id=?', (marca, p['id'])); con.commit()
     ctx.push(0x14, 0x87, bytes(16))
 
 def h_buscar_jugador(ctx, body):                     # 13/1c
@@ -567,9 +714,20 @@ def h_buscar_jugador(ctx, body):                     # 13/1c
     on = {n.lower(): n for n in (ctx.conectados() if ctx.conectados else [])}
     real = (c['nombre'] if c else None) or on.get(nick.lower())
     visto = (c.get('apodo') if c else None) or real
+    ya_amigo = False
+    if real:
+        with _con(ctx) as con:
+            try:
+                ya_amigo = con.execute('SELECT 1 FROM amigos WHERE cuenta=? COLLATE NOCASE AND amigo=? COLLATE NOCASE',
+                                       (ctx.nombre, real)).fetchone() is not None
+            except sqlite3.OperationalError:            # la tabla la crea el servicio de amigos
+                pass
     # Encontrado: VERIFICADO. 13/1d = 00 [Lu nombre que se ve][La cuenta] (real PERFILES 02:26:35:
     # "ApodoA01" -> ApodoA01 / CuentaA01). No encontrado: SUPUESTO [01].
     ctx.push(0x13, 0x1d, _pad(b'\0' + Lu(visto) + La(real)) if real else _pad(b'\x01'))
+    if ya_amigo:
+        # El juego solo busca asi al AGREGAR (los susurros no pasan por aqui) y, si ya es amigo, no dice nada.
+        _aviso(ctx, f'{visto} ya está en tu lista de amigos.')
 
 
 OPS = {
@@ -591,7 +749,8 @@ OPS = {
     (0x17, 0x12): h_intro,
     (0x17, 0x14): h_17_14,
     (0x17, 0x3e): _ceros(0x3f),
-    (0x17, 0x48): _ceros(0x49),
+    (0x17, 0x48): h_cadena,
+    (0x17, 0x46): h_mi_cadena,
     (0x17, 0x32): h_17_32,
     (0x14, 0x86): h_marca,
     (0x13, 0x1c): h_buscar_jugador,

@@ -1,5 +1,6 @@
 """Valida el flujo de UNIRSE sin el juego: A crea sala; B pide lista, VE la sala de A,
 y manda 16/06 (unirse). Comprueba que el servidor responde 16/07+16/05 (unirse aceptado)."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))
@@ -53,6 +54,14 @@ async def main():
         ops = [f'{b2:02x}/{b1:02x}' for (b2,b1,body) in r2]
         print('respuesta del servidor al UNIRSE (16/06):', ops)
         ok = any(o == '16/07' for o in ops) and any(o == '16/05' for o in ops)
+        # A cambia sus personajes dentro de la sala: 14/3b para el y 16/07 para TODOS (real GUION 21:07:01)
+        await read_server(ra, 0.3)
+        wa.write(t3.encrypt_message(0, 0x3a, 0x14, 2, bytes([2, 1]) + bytes(14))); await wa.drain()
+        a, b = await read_server(ra, 0.8), await read_server(rb, 0.8)
+        a7, b7 = ([x[2] for x in m if x[:2] == (0x16, 0x07)] for m in (a, b))
+        ok2 = any(x[:2] == (0x14, 0x3b) for x in a) and len(a7) == 1 and a7 == b7
+        print('RESULTADO:', 'OK - cambio de equipo reenviado a toda la sala' if ok2 else f'MAL {a} {b}')
+        ok = ok and ok2
         print('RESULTADO:', 'OK - el servidor ACEPTA el unirse (16/07+16/05)' if ok else 'revisar: '+str(ops))
     else:
         print('no halle un 16/06 de ejemplo en la captura JOIN2')

@@ -1,0 +1,7 @@
+{
+  "_nota": "Precios del ranking de faccion. moneda: 0 = Cash, 1 = Gold, 2 = WC. niveles = CP para pasar cada uno de los 15 niveles.",
+  "ingreso": {"precio": 10000, "moneda": 1},
+  "cambio": {"precio": 50000, "moneda": 1},
+  "cp": {"precio": 10, "moneda": 1},
+  "niveles": [0, 100, 300, 600, 1000, 1500, 2200, 3000, 4000, 5500, 7500, 10000, 14000, 20000, 30000]
+}

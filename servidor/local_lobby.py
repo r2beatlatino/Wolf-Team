@@ -21,7 +21,7 @@ import importlib
 # OPS = {(b2,b1): handler(ctx, body)} y opcionalmente al_login(ctx) / crear_tablas(con).
 # Si un modulo falta o falla al cargar, el servidor sigue como antes (respuestas grabadas).
 MODULOS = []
-for _nm in ('inventario', 'regalos', 'pride', 'usar_items', 'eventos'):
+for _nm in ('inventario', 'regalos', 'pride', 'usar_items', 'eventos', 'ruleta', 'retos', 'faccion'):
     try:
         MODULOS.append(importlib.import_module(_nm))
     except Exception as _e:          # no existe todavia o tiene un error: se avisa y se sigue
@@ -83,10 +83,10 @@ def principal_resequenced(capture_dir, port=39702):
         ack_tpl = (0x00, 0x3f, 0x14)
     b0, b1, b2 = ack_tpl
     def ack_make(s):
-        return t3.encrypt_message(b0, b1, b2, s & 0xff, ACK_BODY)
+        return t3.encrypt_message(b0, b1, b2, s, ACK_BODY)
     def make_push(idx, s):
         pb0, pb1, pb2, pbody = pushes[idx % len(pushes)]
-        return t3.encrypt_message(pb0, pb1, pb2, s & 0xff, pbody)
+        return t3.encrypt_message(pb0, pb1, pb2, s, pbody)
     return groups, seq, ack_make, (make_push if pushes else None)
 
 
@@ -395,6 +395,122 @@ def _pl_udp(p):
 # puertos big-endian). El servidor la pone en la ficha de cada jugador como 12 bytes:
 # [ip de apoyo 4][puerto 2][ip privada 4][puerto 2]. En local (misma PC/LAN) usamos la
 # direccion PRIVADA en ambos lugares para que los juegos se encuentren directo.
+# ---- OTRA PC DE LA CASA: sin WinDivert, su juego va directo a la IP de esta PC (la pone jugar.py en su server.txt).
+# Los mensajes que le dicen a que servidor conectarse llevan la IP del Veterano en binario: 11/01 y 11/05 (entrada),
+# 13/09 y 05/0c (principal). A una conexion de otra PC se le pone la IP por la que entro; a las de esta, nada.
+# 13/01 NO se cambia: es el servicio UDP 39703, donde el juego pregunta su direccion antes de mandar 12/00. Aqui no hay
+# nadie que conteste y el juego se quedaba cargando (visto con otra PC, 16/12). Va al original, como en esta PC.
+# PENDIENTE: contestarlo aqui (pregunta de 20 bytes con cifrado propio, sin descifrar).
+IP_VETERANO = bytes([149, 34, 50, 94])
+CON_IP = {(0x11, 0x01), (0x11, 0x05), (0x13, 0x09), (0x05, 0x0c)}
+
+
+# Las dos PC tienen que recibir la MISMA direccion del servidor: con 149.34.50.94 aqui y la de casa alla, el saludo UDP
+# entre los juegos se rechazaba en los dos sentidos y salia C114. Con la misma, partida entera entre
+# dos PC (16/12, medido). PROBABLE: entra en el cifrado del saludo. La pone launcher.py.
+IP_LAN = None
+
+
+def ip_para(writer):
+    """IP de esta PC vista desde la conexion (4 bytes); para un juego de esta misma PC, IP_LAN."""
+    try:
+        lejos, aqui = (writer.get_extra_info(k)[0] for k in ('peername', 'sockname'))
+        if lejos.startswith('127.') or lejos == aqui:
+            return IP_LAN
+        return bytes(int(x) for x in aqui.split('.'))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def con_ip(b2, b1, body, ip):
+    return bytes(body).replace(IP_VETERANO, ip) if ip and (b2, b1) in CON_IP else body
+
+
+def cable_con_ip(cable, ip):
+    """Lo mismo con mensajes ya cifrados (la entrada contesta los grabados tal cual)."""
+    if not ip:
+        return cable
+    t3 = _load_type3(); out, o = b'', 0
+    while o < len(cable):
+        m = t3.decrypt_message(cable[o:])
+        if not m or not m['checksum_ok'] or o + m['total'] > len(cable):
+            return out + cable[o:]
+        h, trozo = m['header'], cable[o:o + m['total']]
+        nuevo = con_ip(h[2], h[1], m['body'], ip)
+        out += trozo if nuevo == m['body'] else t3.encrypt_message(h[0], h[1], h[2], h[3] | h[4] << 8, nuevo)
+        o += m['total']
+    return out
+
+
+# ---- PUENTE DE PARTIDA: entre dos PC el camino directo fallaba (C114 a los 15-20 s de entrar a la sala, 16/12). El real
+# da a cada jugador una direccion de apoyo suya (149.34.50.94:397xx en las fichas); aqui igual: un puerto UDP por jugador,
+# y lo que llega a el se le reenvia desde el puerto de quien lo manda. Solo entre PC distintas.
+PUENTE_PUERTOS = range(39710, 39810)
+
+
+class Puente(asyncio.DatagramProtocol):
+    """Puerto de apoyo del jugador `cid`."""
+    def __init__(self, conns, cid, avisar):
+        self.conns, self.cid, self.avisar, self.vistos = conns, cid, avisar, set()
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def error_received(self, exc):       # Windows avisa asi de un puerto cerrado al otro lado: se sigue
+        pass
+
+    def datagram_received(self, data, addr):
+        de = next((c for c, k in self.conns.items() if udp_privada(k['user'].get('udp')) == addr[:2]), None)
+        otro = self.conns.get(de, {}).get('puente')
+        destino = udp_privada(self.conns.get(self.cid, {}).get('user', {}).get('udp'))
+        if (addr if de is None else de) not in self.vistos and len(self.vistos) < 50:
+            self.vistos.add(addr if de is None else de)
+            self.avisar({'t': time.time(), 'ev': 'puente' if otro and destino else 'puente_DESCONOCIDO',
+                         'de': de, 'a': self.cid, 'desde': f'{addr[0]}:{addr[1]}', 'bytes': len(data)})
+        if otro and destino and de != self.cid:
+            otro.transport.sendto(data, destino)
+            self.n = getattr(self, 'n', 0) + 1
+            if self.n <= 60:                # diagnostico: los primeros mensajes del saludo entre juegos
+                self.avisar({'t': time.time(), 'ev': 'puente_msg', 'de': de, 'a': self.cid, 'bytes': len(data),
+                             'hex': data[:48].hex()})
+
+
+async def abrir_puente(conns, cid, avisar, host='0.0.0.0'):
+    usados = {k['puente'].puerto for k in conns.values() if k.get('puente')}
+    for puerto in PUENTE_PUERTOS:
+        if puerto in usados:
+            continue
+        try:
+            _, p = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: Puente(conns, cid, avisar), local_addr=(host, puerto))
+        except OSError:
+            continue
+        p.puerto = puerto
+        return p
+    return None
+
+
+def udp_privada(hello):
+    """(ip, puerto) de casa que aviso el juego en 12/00, o None."""
+    if not hello or len(hello) < 12:
+        return None
+    return '.'.join(map(str, hello[6:10])), int.from_bytes(hello[10:12], 'big')
+
+
+def con_puente(body, conns, cid, ip, modo=''):
+    """Cambia en las fichas la direccion de los jugadores de OTRA PC por su puerto de apoyo, para el que recibe (cid)."""
+    yo = conns.get(cid, {}).get('user', {}).get('udp')
+    if not yo or modo == 'directo':
+        return body
+    for c, k in list(conns.items()):
+        el = k['user'].get('udp')
+        if c == cid or not el or not k.get('puente') or (el[6:10] == yo[6:10] and modo != 'todos'):
+            continue
+        apoyo = (ip or yo[6:10]) + k['puente'].puerto.to_bytes(2, 'big')
+        body = bytes(body).replace(udp_field_from_hello(el), apoyo + (el[6:12] if modo == 'real' else apoyo))
+    return body
+
+
 def udp_field_from_hello(hello):
     """12 bytes de direccion UDP para la ficha, desde el 12/00 del cliente."""
     if not hello or len(hello) < 12:
@@ -504,8 +620,29 @@ def es_caceria(rc):
 #   El que entra a la partida empezada (16/1c) entra congelado hasta que lo revivan (B, 15:05:37 -> 15:06:43).
 # CACERIA DE WOLF (0x80): con menos de 4 listos (contando al master) el 16/18 responde 16/19 a3, 16/19 ab
 #   y el aviso real "Caceria: se necesitan al menos 4 jugadores LISTOS para iniciar (hay N)." (MODOS3 15:14:42).
+#   La partida NO esta grabada. Del juego (0x3278b0): un equipo es humano y el otro lobo, "(Red)humanos vs(Blue)lobo".
+#   Es por rondas sin revivir: gana el que elimina al otro. SUPUESTO: al acabar el tiempo gana el equipo con mas
+#   vivos y, si empatan, los humanos; los lados se cambian tras la ronda N-1 como en Destruccion (si no, los
+#   mismos serian lobos toda la partida).
 CACERIA_MINIMO = 4
+CACERIA_HUMANOS = 1                  # equipo rojo; el azul (2) es el lobo
 AVISO_CACERIA = 'Caceria: se necesitan al menos 4 jugadores LISTOS para iniciar (hay {}).'
+
+
+# ---------------------------------------------------------------- VOTACION PARA EXPULSAR
+# Leido del cliente (nunca grabada). Numeros = los de los jugadores en la partida.
+#   16/66 [objetivo][motivo]  pedir (motivo 4 = el juego solo, por mala conexion)
+#   16/67 [0][quien pide][objetivo][motivo] a todos: empieza, 10 s. Error: 16/67 [codigo] solo al que pide.
+#   16/68 [objetivo][0 a favor / 1 en contra / 2 abstencion]  ->  16/69 [0][objetivo][favor][contra][abst] a todos
+#   16/6b [0][objetivo][1 expulsado / 0 no][favor][contra][abst] a todos; 16/6d [0][motivo] al expulsado, ya en el lobby.
+# El juego exige 4 jugadores y el articulo 10039 ("Kick Vote", gasta 1) y solo deja votar al equipo del objetivo.
+# SUPUESTO: el que pide cuenta como voto a favor y hace falta mas de la mitad de los companeros del objetivo.
+VOTO_SEG = 10.0
+VOTO_MINIMO = 4
+VOTO_ARTICULO = 10039
+VOTO_AUTOMATICO = 4
+VOTO_NO, VOTO_EN_CURSO, VOTO_YA_RECHAZADO, VOTO_FALTA_GENTE = 0xce, 0xcf, 0xd0, 0xd1
+VOTO_PAUSA_AVISO = 3.0               # SUPUESTO: lo que tarda el juego en volver al lobby
 
 
 def rondas_para_ganar(rc):
@@ -597,8 +734,23 @@ def _name_field(nm):
 
 # PRIDE JUNTO AL JUGADOR (protocolo/amigos_pride.md 3.6, VERIFICADO en GUION): justo despues del
 # nick va el pride. 15/03: [Lu nombre_pride] (vacio = 00). 16/05 y 16/07: [Lu nombre_pride][La marca]
-# (vacio = 00 00). _PRIDE_DE(nombre) -> (nombre_pride, marca) o None; lo fija principal_server.
+# (vacio = 00 00). _PRIDE_DE(nombre) -> (nombre_pride, marca, numero) o None; lo fija principal_server.
+# MARCA: ademas de los 12 digitos, cada una tiene un NUMERO (u32 justo antes de [La cuenta]; 0 = sin marca). El juego
+# guarda la imagen por ese numero: con uno fijo para todos pintaba la marca de un pride en otro jugador (15/12).
+# El 15/03 tambien lleva los digitos tras el nombre del pride (leido del cliente: cshell+0x224c40): sin ellos, quien
+# no es de ese pride no puede dibujarla.
 _PRIDE_DE = None
+# EQUIPO que se ve en la sala y en la partida (ropa, garras y personajes): inventario.equipo_en_sala(cuenta) o None.
+_EQUIPO_DE = None
+_EQUIPO_BASICO = bytes(32) + bytes.fromhex('02367536750235753575')
+
+def _con_equipo(stats, nm):
+    """`stats` (plantilla de 16/05 o 16/07) con el equipo de la cuenta en lugar del basico."""
+    try:
+        e = _EQUIPO_DE(nm) if (_EQUIPO_DE and nm) else None
+    except Exception:
+        e = None
+    return stats.replace(_EQUIPO_BASICO, e, 1) if e else stats
 
 def _pride_de(nm):
     try:
@@ -606,14 +758,11 @@ def _pride_de(nm):
     except Exception:
         return None
 
-def _pride_lobby(nm):                     # 15/03
+def _marca_num(nm):
     p = _pride_de(nm)
-    if not p:
-        return b'\x00'
-    u = (p[0] or '').encode('utf-16-le')[:60]
-    return bytes([len(u)]) + u
+    return (p[2] if p and len(p) > 2 and p[1] else 0).to_bytes(4, 'little')
 
-def _pride_sala(nm):                      # 16/05 y 16/07
+def _pride_sala(nm):                      # 15/03, 16/05 y 16/07
     p = _pride_de(nm)
     if not p:
         return b'\x00\x00'
@@ -628,8 +777,8 @@ def _pride_sala(nm):                      # 16/05 y 16/07
 # -> el juego ponia el nombre de uno con el slot/ID de otro (A veia 'CuentaA01' en azul slot 3).
 _PLAYER_STATS73 = _PLAYER_STATS89[:73]
 
-def _slot_block(team, pos, pid, nivel=0x3d):
-    return bytes([team & 0xff, pos & 0xff, 0]) + (pid or _REC_PID) + b'\x00\x00' + bytes([nivel & 0xff]) + _ROOM_CONFIG48[40:48]
+def _slot_block(team, pos, pid, nivel=0x3d, marca=bytes(4)):
+    return bytes([team & 0xff, pos & 0xff, 0]) + (pid or _REC_PID) + b'\x00\x00' + bytes([nivel & 0xff]) + bytes(4) + marca
 
 # CONFIG REAL DE LA SALA (mapa, modo, tiempo...). El cliente la manda al crear (16/0c) o al
 # cambiar opciones (16/14) como: [Ltitulo][titulo][Lclave][clave UTF-16][resto]. El servidor
@@ -667,7 +816,47 @@ def room_cfg_bytes(rc, cantidad):
     return (rc['pw'] + r[0:6] + b'\x05' + bytes(5) + rc['tiempo'] + r[9:16] + bytes(4)
             + bytes([cantidad & 0xff]) + bytes(5))
 
-def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None):
+def _lu(t):
+    u = t.encode('utf-16-le')
+    return bytes([len(u)]) + u
+
+def _relleno16(b):
+    return b + bytes(-len(b) % 16)
+
+def make_invitables_body(jugs):
+    """15/23: 00 [cantidad] + por jugador [rango][id u32][Lu nick][7 ceros] (real DESTRUCCION 23:10:07)."""
+    jugs = jugs[:10]
+    return _relleno16(bytes([0, len(jugs)]) + b''.join(
+        bytes([_nivel(nm)]) + pid + bytes(2) + _lu(_visible(nm)) + bytes(7) for nm, pid in jugs))
+
+def parse_invitacion(b):
+    """15/24: [n][Lu nick x n][Lu mensaje][sala u16][modo u32][mapa u16] -> (nicks, del mensaje en adelante).
+    Ese resto llega IGUAL al invitado en el 15/27."""
+    nicks, p = [], 1
+    for _ in range(b[0] if b else 0):
+        if p >= len(b) or p + 1 + b[p] > len(b):
+            return [], b''
+        nicks.append(b[p + 1:p + 1 + b[p]].decode('utf-16-le', 'ignore')); p += 1 + b[p]
+    fin = p + 1 + b[p] + 8 if p < len(b) else 0
+    return (nicks, b[p:fin]) if fin and fin <= len(b) else ([], b'')
+
+def tipo_de_entrada(b):
+    """16/06: [sala u16][Lu clave][tipo]. Tipo 2 = observador. La clave corre el tipo de lugar."""
+    p = 3 + b[2] if b and len(b) > 2 else 0
+    return b[p] if 0 < p < len(b) else 0
+
+def sala_para_entrar(rooms, cid):
+    """INICIO RAPIDO (16/08): (titulo, sala) sin contraseña y con lugar. Primero las que esperan, y de esas la mas
+    llena. None si no hay. Que sala elige el real no se sabe: solo hay una grabada (27/11 01:44:07)."""
+    def sirve(r):
+        rc = r.get('rc') or {}
+        tope = rc['rest'][15] if len(rc.get('rest') or b'') > 15 else 16
+        jug = len(r.get('members', {})) - len(r.get('observadores', ()))
+        return cid not in r.get('members', {}) and len(rc.get('pw') or b'\0') <= 1 and 0 < jug < (tope or 16)
+    libres = [(t, r) for t, r in rooms.items() if sirve(r)]
+    return min(libres, key=lambda x: (bool(x[1].get('jugando')), -len(x[1]['members'])), default=None)
+
+def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None, jugando=False):
     """GENERA el estado de una sala (b2=16 b1=05) con los jugadores REALES, en orden de
     numero de jugador. Cabecera: `00 [estado 01=esperando] [nro del MASTER] [nro de SALA] 00`.
     `names`: lista de 'nombre' | ('nombre', pid) | ('nombre', pid, equipo, pos)."""
@@ -681,7 +870,9 @@ def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None
                                         # que entraba no se encontraba a si mismo.
     # byte[1] = ESTADO de la sala: 01 = esperando (MASTER/KICK), 02 = en partida (la sala de
     # JOIN2 estaba jugando: el que entra veia "Iniciar juego" en vez de "Listo").
-    body = bytes([0, 1, master_idx & 0xff, room_no & 0xff, 0]) + bytes([len(title)]) + title + bytes(cfg)
+    # (15/12) Con la partida EMPEZADA va 02, como en JOIN2: el que entra tarde ve "Iniciar juego" y se une
+    # (16/1c). Con 01 le salia "Listo" y no podia entrar a la partida.
+    body = bytes([0, 2 if jugando else 1, master_idx & 0xff, room_no & 0xff, 0]) + bytes([len(title)]) + title + bytes(cfg)
     # stats[68] = numero del SIGUIENTE jugador de la lista; el ultimo lleva 0x42 (fin).
     # (real: 1,2,3...,7 y 0x42 al final). Con 02 fijo, el que entraba se creia 'jugador 2':
     # pedia cambio de equipo como 02, se perdia a si mismo y el boton Listo quedaba bloqueado.
@@ -690,7 +881,8 @@ def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None
     for k, (nm, pid, team, pos) in enumerate(players):
         st = bytearray(_put_udp(_PLAYER_STATS73, udps[k]))   # direccion UDP de ESTE jugador
         st[68] = (idxs[k + 1] & 0xff) if k + 1 < len(players) else 0x42
-        body += _slot_block(team, pos, pid, _nivel(nm)) + _name_field(nm) + _pride_sala(nm) + bytes(st[2:])
+        body += _slot_block(team, pos, pid, _nivel(nm), _marca_num(nm)) + _name_field(nm) + _pride_sala(nm) \
+            + _con_equipo(bytes(st[2:]), nm)
     while len(body) % 16:
         body += b'\x00'
     return body
@@ -698,7 +890,7 @@ def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None
 
 # Plantillas REALES (JOIN2) para GENERAR la lista de jugadores en sala (15/03): cabecera 17B
 # (byte[2]=COUNT) y stats 21B de un jugador SIN clan. Asi la sala muestra los nombres REALES.
-_PLIST_HEADER17 = bytes.fromhex('00000500360a00003d00000000cf040000')
+_PLIST_HEADER17 = bytes.fromhex('00000500360a00003d0000000000000000')
 _PLIST_STATS21 = bytes.fromhex('00000000000000046f0a00003d0000000000000000')
 
 def make_player_list_body_multi(names):
@@ -712,11 +904,12 @@ def make_player_list_body_multi(names):
         out[4:6] = players[0][1]
     if players:
         out[8] = _nivel(players[0][0])
+        out[13:17] = _marca_num(players[0][0])
     for i, (nm, pid, _t, _p) in enumerate(players):
-        out += _name_field(nm) + _pride_lobby(nm) + _PLIST_STATS21[1:7]
+        out += _name_field(nm) + _pride_sala(nm) + _PLIST_STATS21[2:7]
         if i + 1 < len(players):
             nxt = players[i + 1][1] or _REC_PID
-            out += _PLIST_STATS21[7:8] + nxt + _PLIST_STATS21[10:12] + bytes([_nivel(players[i + 1][0])]) + _PLIST_STATS21[13:]
+            out += _PLIST_STATS21[7:8] + nxt + _PLIST_STATS21[10:12] + bytes([_nivel(players[i + 1][0])]) + bytes(4) + _marca_num(players[i + 1][0])
     while len(out) % 16:
         out += b'\x00'
     return bytes(out)
@@ -742,10 +935,11 @@ def make_room_info_body(name, pid=None, team=None, pos=None, index=None, udp=Non
     if index is not None:
         hdr[7] = index & 0xff
     hdr[18] = _nivel(name)
+    hdr[23:27] = _marca_num(name)
     if observador:                       # real GRABADOR 15:49:15: numero 0x10, equipo 0, pos ff, [16] = 10
         hdr[16] = 0x10
     out = (bytes(hdr) + bytes([len(a)]) + a + bytes([len(u)]) + u + _pride_sala(name)
-           + _put_udp(_RINFO_STATS72, udp)[2:])
+           + _con_equipo(bytes(_put_udp(_RINFO_STATS72, udp)[2:]), name))
     while len(out) % 16:
         out += b'\x00'
     return out
@@ -832,6 +1026,14 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
     #   conns[cid]    = {'push': fn, 'user': {'name','room'}}
     rooms = {}
     conns = {}
+
+    def puente_modo():
+        """Para probar sin reiniciar, puente.modo en la carpeta de sesion: todos (tambien los de una misma PC), real
+        (apoyo + direccion de casa, como el original) o directo (sin puente)."""
+        try:
+            return (Path(session_dir) / 'puente.modo').read_text().strip()
+        except OSError:
+            return ''
     _cid = {'n': 0}
     db = cuentas_db.Cuentas(cuentas_db.DB_PATH)   # BLOQUE 6: cuentas y partidas locales
     MOD_OPS = {}
@@ -845,7 +1047,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         except Exception as _e:
             emit({'t': time.time(), 'ev': 'modulo_ERROR', 'modulo': _m.__name__, 'error': repr(_e)})
 
-    global _PRIDE_DE, _VISIBLE, _NIVEL
+    global _PRIDE_DE, _VISIBLE, _NIVEL, _EQUIPO_DE
 
     def _NIVEL(nm):
         with db._lock:
@@ -856,12 +1058,58 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         def _VISIBLE(nm, _uim=_uim):
             with db._lock:
                 return _uim.visible(db.db, nm)
+    _inv = next((m for m in MODULOS if m.__name__ == 'inventario'), None)
+    if _inv is not None:
+        def _EQUIPO_DE(nm, _inv=_inv):
+            with db._lock:
+                return _inv.equipo_en_sala(db.db, nm)
     _prm = next((m for m in MODULOS if m.__name__ == 'pride'), None)
     if _prm is not None and hasattr(_prm, 'de'):
         def _PRIDE_DE(nm, _prm=_prm):
             with db._lock:
                 p = _prm.de(db.db, nm)
-            return (p.get('nombre'), p.get('marca')) if p else None
+            return (p.get('nombre'), p.get('marca'), p.get('marca_num') or 0) if p else None
+
+    def _companeros(nombre):
+        """La cuenta y los miembros de su pride."""
+        if _prm is None:
+            return {nombre}
+        with db._lock:
+            p = _prm.de(db.db, nombre)
+            return {nombre} | ({m['cuenta'] for m in _prm._miembros(db.db, p['id'])} if p else set())
+
+    _retos = next((m for m in MODULOS if m.__name__ == 'retos'), None)
+
+    def reto(rm, c, tipo):
+        """Suma 1 a los retos de ese tipo del jugador c, si la partida tiene el minimo por equipo."""
+        nombre = (rm.get('members') or {}).get(c)
+        if _retos is None or not nombre or c not in conns or es_obs(rm, c):
+            return
+        eq = [asignar_slot(rm, o)[0] for o in (rm.get('part') or {}) if o in rm['members']]
+        if min(eq.count(1), eq.count(2)) < _retos.minimo():
+            return
+        try:
+            with db._lock:
+                msgs = _retos.sumar(db.db, nombre, tipo)
+            for b2, b1, body in msgs:
+                conns[c]['push'](0x00, b2, b1, body)
+        except Exception as e:
+            emit({'t': time.time(), 'ev': 'reto_ERROR', 'error': repr(e)})
+
+    retos_avisado = {}
+
+    def resultado33(nombre, *a, **k):
+        """16/33 de la cuenta (cuentas_db.make_result33) con el progreso de sus retos."""
+        body = cuentas_db.make_result33(*a, **k)
+        if _retos is None:
+            return body
+        with db._lock:
+            texto = _retos.resumen(db.db, nombre)
+            body = _retos.en_resultado(db.db, nombre, body)
+        if texto and time.time() - retos_avisado.get(nombre, 0) > 20:     # el 16/33 puede ir dos veces por partida
+            retos_avisado[nombre] = time.time()
+            asyncio.get_event_loop().call_later(3, push_a_nombre, nombre, 0x13, 0x0f, make_system_notice(texto))
+        return body
 
     def push_a_nombre(nombre, b2, b1, body):
         for _c, cn in sorted(conns.items(), reverse=True):     # la conexion mas reciente
@@ -985,7 +1233,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         m = rm.get('cid')
         midx = rm.get('idx', {}).get(m, 0)
         return make_room_state_body(tit, jugadores(rm), master_idx=midx, room_no=rm.get('no', 1),
-                                    room_cfg=rm.get('rc'))   # mapa/modo REALES elegidos por el master
+                                    room_cfg=rm.get('rc'),   # mapa/modo REALES elegidos por el master
+                                    jugando=bool(rm.get('jugando') and not rm.get('terminada')))
 
     def info_de(rm, c):   # 16/07 (ficha) del jugador c con SU numero, slot e ID
         team, pos = asignar_slot(rm, c)
@@ -998,6 +1247,18 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
     def jugando_de(rm):
         """Miembros que JUEGAN (sin los observadores)."""
         return [o for o in rm.get('members', {}) if not es_obs(rm, o)]
+
+    def listos_de(rm):
+        """Los que entran al iniciar: el master y los que dieron Listo (sin observadores). Los demas se quedan
+        en la sala y pueden unirse despues con "Iniciar juego" (15/12: antes entraban todos)."""
+        return [o for o in jugando_de(rm) if o == rm.get('cid') or (rm.get('ready') or {}).get(o)]
+
+    def en_partida(rm):
+        """Los que estan en la partida en curso (los que arrancaron y los que entraron despues). El que se fue
+        (abandono) queda en 'part' para los resultados, pero ya no juega aunque vuelva a la sala (15/12: los
+        demas lo seguian viendo "en JUEGO")."""
+        part = rm.get('part') or {}
+        return [o for o in jugando_de(rm) if o in part and not part[o].get('abandono')]
 
     def hacer_observador(rm, c):
         """OBSERVADOR (16/06 con 02 en el byte 3): numero desde 0x10, equipo 0, posicion ff."""
@@ -1048,6 +1309,46 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         t = u.get('room')
         return (t, rooms[t]) if t in rooms else (None, None)
 
+    def programar_volver(rm):
+        """Fin de partida: a los 10 s todos reciben resultados y vuelven a la sala (una sola vez por partida).
+        El observador tambien: el juego no pide resultados si solo mira, y sin el 16/1b se quedaba en el mapa (15/12).
+        En la unica grabacion de un observador el real tampoco se lo mando y tuvo que salir a mano: aca se mejora."""
+        if rm.get('volver_prog'):
+            return
+        rm['volver_prog'] = True
+
+        def _volver():                            # ~10 s despues: todos a la sala
+            rm['jugando'] = False; rm['fin_at'] = None
+            aviso_estado(rm, False)            # en la lista: "esperando" (16/2b)
+            part = rm.get('part') or {}
+            for oc in list(rm.get('members', {})):
+                if oc not in conns:
+                    continue
+                if part and not es_obs(rm, oc) and (oc not in part or part[oc].get('abandono')):
+                    continue   # el que abandono (y volvio a entrar) no recibe resultados
+                p = conns[oc]['push']
+                ro = (rm.get('resultados') or {}).get(rm['members'][oc])
+                p(0x00, 0x13, 0x67, bytes(16))
+                if ro:
+                    p(0x00, 0x16, 0x1b, cuentas_db.make_result1b(
+                        _MATCH_RES1B, ro['despues'], ro['puntos'], ro['duracion']))
+                    p(0x00, 0x16, 0x33, resultado33(
+                        rm['members'][oc], ro['despues'], ro['exp'], ro['puntos'], ro['duracion'], final=True))
+                elif rm['members'][oc]:
+                    # Observador: SUS datos de siempre. La plantilla grabada trae nivel 61 y el juego
+                    # le mostraba un ascenso a 5 estrellas (15/12).
+                    c0 = db.cuenta(rm['members'][oc])
+                    p(0x00, 0x16, 0x1b, cuentas_db.make_result1b(_MATCH_RES1B, c0, 0, 0))
+                    p(0x00, 0x16, 0x33, resultado33(rm['members'][oc], c0, final=True))
+                else:
+                    p(0x00, 0x16, 0x1b, _MATCH_RES1B)
+                    p(0x00, 0x16, 0x33, _MATCH_RES33_FIN)
+                if rm.get('motivo') == 'abandono':
+                    # Real (grabacion PERFILES 03:00:44): el rival se fue -> partida no valida.
+                    p(0x00, 0x13, 0x0f, make_system_notice(AVISO_ABANDONO))
+
+        asyncio.get_event_loop().call_later(10.0, _volver)
+
     def terminar_partida(tit, rm, motivo):
         """Fin de partida (una sola vez): a todos 16/27 con el marcador. El servidor real lo
         manda solo, sin peticion del cliente, al acabarse el tiempo, al llegar a los puntos o
@@ -1062,7 +1363,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         rm['ganador'] = None
         rm['motivo'] = motivo
         if motivo == 'abandono':          # el equipo que queda en la sala gana
-            quedan = {rm['slots'][o][0] for o in rm.get('members', {}) if o in rm.get('slots', {})} & {1, 2}
+            quedan = {rm['slots'][o][0] for o in en_partida(rm) if o in rm.get('slots', {})} & {1, 2}
             if len(quedan) == 1:
                 rm['ganador'] = quedan.pop()
         b_ = rm.pop('bomba', None)
@@ -1081,6 +1382,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             a_todos(rm, 0x16, 0x27, make_end_body(sc.get(1, 0), sc.get(2, 0), rm['ganador']))
         emit({'t': time.time(), 'ev': 'partida_fin_' + motivo, 'sala': tit, 'marcador': dict(sc)})
         guardar_resultados(tit, rm, motivo)
+        if rm.get('observadores'):
+            programar_volver(rm)          # si ya no queda nadie jugando, nadie manda 16/32
 
     def fin_de_tiempo(tit, rm):
         """Se acabo el tiempo. Si van EMPATADOS la partida NO termina: el reloj queda en cero
@@ -1097,6 +1400,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         if rm.get('destruccion'):
             if rm.get('bomba') is None:        # sin bomba plantada: gana el defensor
                 fin_de_ronda(tit, rm, 3 - lado_a(rm))
+            return
+        if rm.get('caceria'):                  # SUPUESTO: mas vivos; si empatan, los humanos
+            v = vivos_por_equipo(rm)
+            hum = humanos_de(rm)
+            fin_de_ronda(tit, rm, hum if v[hum] >= v[3 - hum] else 3 - hum)
             return
         if rm.get('icehold'):                  # gana el equipo con menos congelados
             cong = rm.setdefault('congelados', set())
@@ -1129,6 +1437,98 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
     def cola_de(rm):
         """Lista (numero, equipo) de los jugadores de la sala para el 16/23 y el 16/25."""
         return [(asignar_idx(rm, o), asignar_slot(rm, o)[0]) for o in orden(rm) if not es_obs(rm, o)]
+
+    def humanos_de(rm):
+        """Caceria: el rojo es siempre el humano; en el cambio de lado los que cambian son los jugadores."""
+        return CACERIA_HUMANOS
+
+    def vivos_por_equipo(rm):
+        v = {1: 0, 2: 0}
+        for o in rm.get('vivos') or ():
+            if o in rm.get('members', {}) and not es_obs(rm, o):
+                eq = asignar_slot(rm, o)[0]
+                v[eq] = v.get(eq, 0) + 1
+        return v
+
+    def ganador_por_bajas(rm):
+        """Destruccion y Caceria: equipo que gana la ronda porque el otro ya no tiene vivos, o None."""
+        if rm.get('entre_rondas') or rm.get('terminada') or not rm.get('jugando'):
+            return None
+        v = vivos_por_equipo(rm)
+        if rm.get('destruccion'):
+            atq = lado_a(rm)
+            if not v[3 - atq]:
+                return atq                     # defensores eliminados
+            return 3 - atq if not v[atq] and rm.get('bomba') is None else None   # atacantes, sin bomba
+        if rm.get('caceria'):
+            return 2 if not v[1] else 1 if not v[2] else None
+        return None
+
+    # ---- VOTACION PARA EXPULSAR (formato arriba, junto a VOTO_SEG)
+    def votantes(rm, objetivo):
+        eq = asignar_slot(rm, objetivo)[0]
+        return [o for o in en_partida(rm) if o != objetivo and asignar_slot(rm, o)[0] == eq]
+
+    def voto_error(rm, quien, objetivo, motivo):
+        """Codigo de error del 16/67, o None si se puede votar."""
+        dentro = en_partida(rm)
+        if (not rm.get('jugando') or rm.get('terminada') or quien not in dentro or objetivo not in dentro
+                or quien == objetivo or motivo > 5 or len(dentro) < VOTO_MINIMO
+                or asignar_slot(rm, quien)[0] != asignar_slot(rm, objetivo)[0]):
+            return VOTO_NO
+        if rm.get('voto'):
+            return VOTO_EN_CURSO
+        if rm['members'][objetivo] in rm.get('votos_rechazados', ()):
+            return VOTO_YA_RECHAZADO
+        mios = len(votantes(rm, objetivo)) + 1
+        if len(dentro) - 2 * mios >= 2:        # el juego tampoco deja si ya son 2 menos que el rival
+            return VOTO_FALTA_GENTE
+        return None
+
+    def voto_cuenta(v):
+        c = list(v['votos'].values())
+        return bytes([c.count(0), c.count(1), c.count(2)])
+
+    def voto_empezar(tit, rm, quien, objetivo, motivo):
+        v = {'objetivo': objetivo, 'nro': asignar_idx(rm, objetivo), 'motivo': motivo, 'votos': {quien: 0}}
+        rm['voto'] = v
+        a_todos(rm, 0x16, 0x67, bytes([0, asignar_idx(rm, quien), v['nro'], motivo]).ljust(16, b'\x00'))
+        a_todos(rm, 0x16, 0x69, (bytes([0, v['nro']]) + voto_cuenta(v)).ljust(16, b'\x00'))
+        v['reloj'] = asyncio.get_event_loop().call_later(VOTO_SEG, voto_cerrar, tit, rm)
+        emit({'t': time.time(), 'ev': 'voto_inicio', 'sala': tit, 'objetivo': v['nro'], 'motivo': motivo})
+
+    def voto_poner(rm, quien, nro, voto):
+        v = rm.get('voto')
+        if not v or nro != v['nro'] or voto > 2 or quien not in votantes(rm, v['objetivo']):
+            return
+        v['votos'][quien] = voto
+        a_todos(rm, 0x16, 0x69, (bytes([0, nro]) + voto_cuenta(v)).ljust(16, b'\x00'))
+
+    def voto_cerrar(tit, rm):
+        """A los 10 s: resultado a todos y, si salio a favor, el objetivo vuelve al lobby."""
+        v = rm.pop('voto', None)
+        if v is None:
+            return
+        obj = v['objetivo']
+        sigue = obj in en_partida(rm) and rm.get('jugando') and not rm.get('terminada')
+        cuenta = voto_cuenta(v)
+        fuera = bool(sigue and cuenta[0] * 2 > len(votantes(rm, obj)) and cuenta[0] > cuenta[1])
+        a_todos(rm, 0x16, 0x6b, (bytes([0, v['nro'], 1 if fuera else 0]) + cuenta).ljust(16, b'\x00'))
+        emit({'t': time.time(), 'ev': 'voto_fin', 'sala': tit, 'objetivo': v['nro'], 'expulsado': fuera,
+              'votos': list(cuenta)})
+        if not sigue:
+            return
+        nombre = rm['members'][obj]
+        if not fuera:
+            rm.setdefault('votos_rechazados', set()).add(nombre)
+            return
+        rm.setdefault('expulsados', set()).add(nombre)          # no vuelve a entrar mientras dure la partida
+        quitar_de_sala(obj, avisar_al_que_sale=True)
+        c = conns.get(obj)
+        if c:
+            c['al_lobby']()
+            asyncio.get_event_loop().call_later(
+                VOTO_PAUSA_AVISO, c['push'], 0x00, 0x16, 0x6d, bytes([0, v['motivo']]).ljust(16, b'\x00'))
 
     def congelados_de(rm, equipo):
         return [o for o in rm.get('members', {}) if asignar_slot(rm, o)[0] == equipo]
@@ -1166,7 +1566,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             return
         rm['entre_rondas'] = True
         a_todos(rm, 0x16, 0x27, make_round_end_body(rm['ronda'] + 1, ganador, sc, lado_a(rm)))
-        cambia = (rm.get('destruccion') and not rm.get('cambiado')
+        cambia = ((rm.get('destruccion') or rm.get('caceria')) and not rm.get('cambiado')
                   and rm['ronda'] == rm.get('rondas', 5) - 1)
 
         def arrancar():
@@ -1175,7 +1575,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             rm['entre_rondas'] = False
             rm['ronda'] = rm.get('ronda', 1) + 1
             rm['banderas'] = {}
-            rm['vivos'] = set(jugando_de(rm))
+            rm['vivos'] = set(en_partida(rm))      # nueva ronda: solo los que estan en la partida
             rm['congelados'] = set()
             seg, _pts = room_time_points(rm.get('rc'))
             rm['fin_at'] = time.time() + seg + 5
@@ -1194,7 +1594,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         asyncio.get_event_loop().call_later(PAUSA_RONDA, nueva)
 
     def cambio_de_lado(tit, rm):
-        """Destruccion: rojo y azul se intercambian (real 23:16:12 y 23:20:57)."""
+        """Destruccion y Caceria: rojo y azul se intercambian (real en Destruccion, 23:16:12 y 23:20:57)."""
         sc = rm.setdefault('score', {1: 0, 2: 0})
         a_todos(rm, 0x16, 0x59, make_side_swap_body(sc.get(1, 0), sc.get(2, 0)))
         part = rm.get('part') or {}
@@ -1264,9 +1664,15 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         rm.get('idx', {}).pop(c, None); rm.get('ready', {}).pop(c, None)
         if rm.get('jugando') and rm['members']:
             # En partida: si un equipo quedo vacio, la partida termina (real: 16/27 al que queda)
-            equipos = {rm['slots'][o][0] for o in rm['members'] if o in rm.get('slots', {})} & {1, 2}
+            # (cuentan solo los que estan EN la partida: los que esperan en la sala no la sostienen)
+            equipos = {rm['slots'][o][0] for o in en_partida(rm) if o in rm.get('slots', {})} & {1, 2}
             if len(equipos) < 2:
                 terminar_partida(tit, rm, 'abandono')
+            elif c in (rm.get('vivos') or ()):           # se fue el ultimo vivo de su equipo: la ronda acaba
+                rm['vivos'].discard(c)
+                gan = ganador_por_bajas(rm)
+                if gan:
+                    fin_de_ronda(tit, rm, gan)
         u = conns.get(c, {}).get('user')
         if u is not None:
             u['room'] = None
@@ -1291,6 +1697,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         seq = 0; buf = b''; en_grupos = True; idx = {}; respuestas = 0; latidos = 0
         last_push = time.time()
         user = {'name': None, 'room': None}
+        ip = ip_para(writer)                     # None: se dejan las direcciones grabadas
 
         def send_resp(b0, b2, b1, body):
             nonlocal seq
@@ -1317,16 +1724,38 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             body = bytes(bb)
                         except Exception as e:
                             emit({'t': time.time(), 'ev': 'perfil_monedas_ERROR', 'error': repr(e)})
-            body = rewrite_pid(body, b2, b1, pid)
+                    body = cuentas_db.perfil_con_nombre(body, _visible(user['name']))
+                    pr = next((m for m in MODULOS if m.__name__ == 'pride'), None)
+                    if pr is not None:                   # el pride propio va en el mismo mensaje
+                        try:
+                            with db._lock:
+                                body = pr.perfil_con_podio(db.db, pr.perfil_con_pride(db.db, user['name'], body))
+                        except Exception as e:
+                            emit({'t': time.time(), 'ev': 'perfil_pride_ERROR', 'error': repr(e)})
+            body = con_puente(con_ip(b2, b1, rewrite_pid(body, b2, b1, pid), ip), conns, cid, ip, puente_modo())
             writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
+            if b2 == 0x16 and b1 == 0x01:          # y cuales de esas salas estan jugando (16/2b, como en vivo)
+                # (15/12) El aviso "jugando" solo les llegaba a los que ya estaban en el lobby cuando empezo
+                # la partida: el que iniciaba sesion despues veia la sala "esperando", al entrar le salia
+                # "Listo" en vez de "Iniciar juego" y no podia unirse a la partida empezada.
+                for _rm in rooms.values():
+                    if _rm.get('jugando') and not _rm.get('terminada'):
+                        writer.write(t3.encrypt_message(0x00, 0x2b, 0x16, seq,
+                                                        (bytes([0]) + _nro(_rm) + b'\x01').ljust(16, b'\x00')))
+                        seq += 1
 
         def push(b0, b2, b1, body):   # empuje CRUDO; usable desde otra conexion
             nonlocal seq
             try:
-                writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
+                writer.write(t3.encrypt_message(b0, b1, b2, seq,
+                                                con_puente(con_ip(b2, b1, body, ip), conns, cid, ip, puente_modo()))); seq += 1
             except Exception:
                 pass
-        conns[cid] = {'push': push, 'user': user}
+        def al_lobby():                          # listas que pide el juego al volver de una sala
+            send_resp(0x00, 0x15, 0x03, b'')
+            send_resp(0x00, 0x16, 0x01, b'')
+
+        conns[cid] = {'push': push, 'user': user, 'al_lobby': al_lobby}
         _ctx = {}
 
         def ctx():
@@ -1396,6 +1825,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             hb = cuerpo(wire)
                             if len(hb) >= 12:
                                 user['udp'] = hb[:12]
+                                if not conns[cid].get('puente'):
+                                    conns[cid]['puente'] = await abrir_puente(conns, cid, emit, host)
                                 emit({'t': time.time(), 'ev': 'udp', 'cid': cid,
                                       'privada': f'{hb[6]}.{hb[7]}.{hb[8]}.{hb[9]}:{int.from_bytes(hb[10:12], "big")}'})
                 if en_grupos:
@@ -1423,9 +1854,18 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                     tit, rm = sala_de(cid)
                     if op in MOD_OPS and ctx() is not None:    # MODULOS con estado (inventario, regalos, pride)
                         modn, h = MOD_OPS[op]
+                        cambia_pride = op in ((0x17, 0x00), (0x17, 0x02), (0x17, 0x0e), (0x17, 0x22), (0x14, 0x86))
                         try:
+                            antes = _companeros(user['name']) if cambia_pride else set()
                             h(ctx(), cuerpo(wire))
+                            if cambia_pride:                     # la marca que ven sus amigos en MENSAJERIA
+                                with db._lock:
+                                    buddy_service.avisar_ext(db.db, antes | _companeros(user['name']))
                             emit({'t': time.time(), 'ev': 'modulo', 'modulo': modn, 'req': f'{b2:02x}/{b1:02x}'})
+                            if rm is not None and op in ((0x14, 0x14), (0x14, 0x38), (0x14, 0x3a)):
+                                # Real (GUION 21:07:01, PERFILES 02:59:04): quien cambia su equipo dentro de una
+                                # sala se reenvia (16/07) a todos, tambien a el mismo.
+                                a_todos(rm, 0x16, 0x07, info_de(rm, cid))
                             if modn == 'pride' and rm is not None and op in ((0x17, 0x00), (0x17, 0x02), (0x17, 0x0e),
                                                                             (0x17, 0x20), (0x17, 0x22), (0x1a, 0x30)):
                                 # Real (GUION2): al cambiar el pride de alguien que esta en una sala,
@@ -1486,7 +1926,12 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         if _uim is not None:                   # pueden pedirlo por el apodo nuevo
                             with db._lock:
                                 quien = _uim.cuenta_de(db.db, quien)
-                        push(0x00, 0x13, 0x25, cuentas_db.make_other_profile_body(_visible(quien), db.ver(quien)))
+                        ficha = cuentas_db.make_other_profile_body(_visible(quien), db.ver(quien))
+                        pr = next((m for m in MODULOS if m.__name__ == 'pride'), None)
+                        if pr is not None:
+                            with db._lock:
+                                ficha = pr.otro_con_pride(db.db, quien, ficha)
+                        push(0x00, 0x13, 0x25, ficha)
                         emit({'t': time.time(), 'ev': 'ver_perfil', 'cid': cid, 'de': quien})
                         continue
 
@@ -1518,10 +1963,36 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         push(0x00, 0x14, 0x4d, make_room_weapons_body(True))
                         continue
 
-                    if op == (0x16, 0x06):                     # UNIRSE (byte 0 = numero de sala)
-                        body = cuerpo(wire)
+                    if op == (0x15, 0x22):                     # INVITAR: a quien se puede (real DESTRUCCION 23:10:07)
+                        libres = [(nm, pid) for nm, pid in conectados() if nm != user['name']
+                                  and not any(nm in r.get('members', {}).values() for r in rooms.values())]
+                        push(0x00, 0x15, 0x23, make_invitables_body(libres))
+                        emit({'t': time.time(), 'ev': 'invitables', 'cid': cid, 'n': len(libres)})
+                        continue
+
+                    if op == (0x15, 0x24):                     # INVITAR a los elegidos (real 23:10:09)
+                        nicks, resto = parse_invitacion(cuerpo(wire) or b'')
+                        for nick in nicks:
+                            destino = next((c for c in sorted(conns, reverse=True)
+                                            if (conns[c].get('user') or {}).get('name')
+                                            and _visible(conns[c]['user']['name']) == nick), None)
+                            if destino is None or destino == cid or conns[destino]['user'].get('room'):
+                                continue                       # ya no esta, o entro a una sala
+                            push(0x00, 0x15, 0x25, _relleno16(b'\0' + _lu(nick)))
+                            conns[destino]['push'](0x00, 0x15, 0x27,
+                                                   _relleno16(b'\0' + _lu(_visible(user['name'])) + resto))
+                            emit({'t': time.time(), 'ev': 'invitacion', 'cid': cid, 'a': destino})
+                        continue
+
+                    rapido = op == (0x16, 0x08)                # INICIO RAPIDO: igual que unirse, elige el servidor
+                    if rapido and sala_para_entrar(rooms, cid) is None:
+                        push(0x00, 0x13, 0x0f, make_system_notice('No hay ninguna sala con lugar. Crea una.'))
+                        emit({'t': time.time(), 'ev': 'rapido_sin_sala', 'cid': cid})
+                        continue
+                    if op == (0x16, 0x06) or rapido:           # UNIRSE (byte 0 = numero de sala)
+                        body = b'' if rapido else cuerpo(wire)
                         want = body[0] if body else None
-                        target = next(((t, r) for t, r in rooms.items() if r.get('no') == want
+                        target = sala_para_entrar(rooms, cid) if rapido else next(((t, r) for t, r in rooms.items() if r.get('no') == want
                                        and cid not in r.get('members', {})), None)
                         if target is None:   # respaldo: cualquier sala donde no este
                             target = next(((t, r) for t, r in rooms.items()
@@ -1533,17 +2004,26 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             quitar_de_sala(cid)
                         tit, rm = target
                         rm['members'][cid] = user['name']
-                        if len(body) > 3 and body[3] == 2:        # entra como OBSERVADOR (real 15:49:15)
+                        if tipo_de_entrada(body) == 2:            # entra como OBSERVADOR (real 15:49:15)
                             hacer_observador(rm, cid)
                         asignar_idx(rm, cid); asignar_slot(rm, cid)
                         user['room'] = tit
                         mi_info = info_de(rm, cid); st = estado(tit, rm)
+                        if rapido:                               # en el inicio rapido la ficha va primero (real)
+                            push(0x00, 0x16, 0x07, mi_info)
                         push(0x00, 0x16, 0x05, st)               # al que entra: la sala + su ficha
-                        push(0x00, 0x16, 0x07, mi_info)          # (mismo orden que el real en KICK)
+                        if not rapido:
+                            push(0x00, 0x16, 0x07, mi_info)      # (mismo orden que el real en KICK)
                         push(0x00, 0x14, 0x4d, make_room_weapons_body(True))
                         for oc in orden(rm):                     # y como estan los demas (Listo)
                             if oc != cid and rm.get('ready', {}).get(oc):
                                 push(0x00, 0x16, 0x3d, _b16(asignar_idx(rm, oc), 1))
+                        if rm.get('jugando') and not rm.get('terminada'):
+                            # Partida EN CURSO: quienes estan jugando (16/17, como en JOIN2). Sin esto el que
+                            # entraba a la sala los veia como "Listo"/"no listo" de la sala en espera (15/12).
+                            for oc in en_partida(rm):
+                                if oc != cid:
+                                    push(0x00, 0x16, 0x17, _b16(asignar_idx(rm, oc), 3 if oc in rm.get('entrando', ()) else 4))
                         # A los que ya estaban: SOLO la ficha del que entra (como el real en
                         # MASTER/KICK). Reenviarles el 16/05 completo les rehacia la lista y, al
                         # cambiar B de equipo, A dejaba de verlo.
@@ -1553,6 +2033,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                               'nro': asignar_idx(rm, cid), 'miembros': [j[0] for j in jugadores(rm)]})
                         aviso_jugadores(rm)                      # los del lobby ven +1 jugador (16/29)
                         motivo = motivo_regla(tit, user['name'])  # REGLAS PROPIAS (reglas_sala.py)
+                        if rm.get('jugando') and user['name'] in rm.get('expulsados', ()):
+                            motivo = 'Te expulsaron por votacion: podras entrar cuando termine esta partida.'
                         if motivo:
                             quitar_de_sala(cid, avisar_al_que_sale=True)   # como la expulsion real (KICK)
                             push(0x00, 0x13, 0x0f, make_system_notice(motivo))
@@ -1598,6 +2080,10 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                     if op == (0x13, 0x0e):                     # CHAT
                         b = cuerpo(wire)
                         texto = b[7:7 + b[6]].decode('utf-16-le', 'ignore').strip() if len(b) > 7 else ''
+                        if texto[:1] in ('/', '!') and ctx() is not None and any(
+                                m.comando(ctx(), texto) for m in MODULOS if hasattr(m, 'comando')):
+                            emit({'t': time.time(), 'ev': 'comando', 'cid': cid, 'texto': texto})
+                            continue
                         if texto[:1] in ('/', '!') and cuentas_db.niveles_activos() and user['name']:
                             r = comando_prueba(user['name'], texto)
                             if r:
@@ -1683,7 +2169,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             continue
 
                     if op == (0x16, 0x18) and rm is not None and len(
-                            {asignar_slot(rm, o)[0] for o in jugando_de(rm)} & {1, 2}) < 2:
+                            {asignar_slot(rm, o)[0] for o in listos_de(rm)} & {1, 2}) < 2:
                         push(0x00, 0x16, 0x19, bytes([0xa3]).ljust(16, b'\x00'))   # sin rival: real GRABADOR 16:09:21
                         push(0x00, 0x16, 0x19, bytes([0xab]).ljust(16, b'\x00'))
                         emit({'t': time.time(), 'ev': 'iniciar_sin_rival', 'sala': tit})
@@ -1696,30 +2182,46 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         rm['conquest'] = es_conquest(rm.get('rc'))
                         rm['destruccion'] = es_destruccion(rm.get('rc'))
                         rm['icehold'] = es_icehold(rm.get('rc'))
-                        rm['por_rondas'] = rm['conquest'] or rm['destruccion'] or rm['icehold']
+                        rm['caceria'] = es_caceria(rm.get('rc'))
+                        rm['por_rondas'] = rm['conquest'] or rm['destruccion'] or rm['icehold'] or rm['caceria']
+                        for k in ('votos_rechazados', 'expulsados'):
+                            rm.pop(k, None)
+                        v_ = rm.pop('voto', None)
+                        if v_ is not None:
+                            v_['reloj'].cancel()
                         rm['congelados'] = set(); rm['entrando'] = set()
                         rm['ronda'] = 1; rm['rondas'] = rondas_para_ganar(rm.get('rc'))
                         rm['banderas'] = {}; rm['entre_rondas'] = False; rm.pop('ganador_ronda', None)
-                        rm['cambiado'] = False; rm['vivos'] = set(jugando_de(rm))
+                        rm['cambiado'] = False; rm['vivos'] = set(listos_de(rm))
                         b_ = rm.pop('bomba', None)
                         if b_ is not None:
                             b_.cancel()
                         rm['inicio'] = time.time(); rm.pop('resultados', None)
                         rm['part'] = {oc: {'nombre': rm['members'][oc] or f'jugador{oc}',
                                            'equipo': asignar_slot(rm, oc)[0], 'kills': 0, 'muertes': 0}
-                                      for oc in jugando_de(rm)}
+                                      for oc in listos_de(rm)}
                         h = rm.pop('reloj', None)
                         if h is not None:
                             h.cancel()
                         for oc in orden(rm):                   # a todos: "jugador X cargando"
-                            a_todos(rm, 0x16, 0x17, _b16(asignar_idx(rm, oc), 3))
-                        a_todos(rm, 0x16, 0x19, bytes(16))
+                            if oc in rm['part'] or es_obs(rm, oc):  # solo los que entran (y los observadores)
+                                a_todos(rm, 0x16, 0x17, _b16(asignar_idx(rm, oc), 3))
+                        # "empieza" (16/19) solo a los que entran: el que no dio Listo lo recibia y su juego
+                        # cargaba la partida igual (15/12). Se queda en la sala viendo a los demas "en JUEGO".
+                        for oc in orden(rm):
+                            if (oc in rm['part'] or es_obs(rm, oc)) and oc in conns:
+                                conns[oc]['push'](0x00, 0x16, 0x19, bytes(16))
                         aviso_estado(rm, True)                   # en la lista: "jugando" (16/2b)
                         emit({'t': time.time(), 'ev': 'partida_inicio', 'sala': tit,
                               'jugadores': [j[0] for j in jugadores(rm)]})
                         continue
 
                     if op == (0x16, 0x22) and rm is not None:  # MAPA CARGADO
+                        # El que entra con la partida empezada queda "cargando" (3) solo en ICE HOLD, donde llega
+                        # congelado hasta que lo revivan (real 15:05:37). En los demas modos juega ya (4): con 3
+                        # quedaba sin aparecer bien y sin armas (Deathmatch, 15/12).
+                        if cid in rm.get('entrando', ()) and not rm.get('icehold'):
+                            rm['entrando'].discard(cid)
                         a_todos(rm, 0x16, 0x17, _b16(asignar_idx(rm, cid), 3 if (cid in rm.get('entrando', ()) or es_obs(rm, cid)) else 4))
                         # RELOJ: arranca con el primero que carga (real: fin = 1a carga + tiempo + 5 s)
                         ahora = time.time()
@@ -1749,29 +2251,27 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         sc = rm.setdefault('score', {1: 0, 2: 0})
                         if not rm.get('por_rondas') and not propia and team:
                             sc[team] = sc.get(team, 0) + 1 + (b[2] if len(b) > 2 and b[2] in (0, 1) else 0)
+                        elif modo_sala(rm.get('rc')) == 'deathmatch' and propia and vteam in (1, 2) and not es_obs(rm, vc):
+                            # Tirarse o matarse solo: el punto es del equipo contrario. Regla contada por el usuario
+                            # (15/12); no hay ninguna grabada en Deathmatch. Nadie suma la baja, solo la muerte.
+                            sc[3 - vteam] = sc.get(3 - vteam, 0) + 1
                         marcador = lambda: a_todos(rm, 0x16, 0x35, make_score_body(sc.get(1, 0), sc.get(2, 0), n_mata, n_muere))
                         part = rm.get('part') or {}
                         if not rm.get('terminada'):
                             if kc in part and not propia:
                                 part[kc]['kills'] += 1
+                                if len(b) > 3 and b[3] == 1:       # headshot (nunca viene en bajas de lobo)
+                                    reto(rm, kc, 'headshot')
                             if vc in part:
                                 part[vc]['muertes'] += 1
                         emit({'t': time.time(), 'ev': 'eliminacion', 'cid': cid, 'mata': n_mata, 'muere': n_muere,
-                              'marcador': dict(sc)})
+                              'marcador': dict(sc), 'marcas': b[2:11].hex()})
                         _seg, pts = room_time_points(rm.get('rc'))
                         activa = not rm.get('entre_rondas') and not rm.get('terminada')
-                        if rm.get('destruccion'):
-                            vivos = rm.setdefault('vivos', set(rm['members']))
+                        if rm.get('destruccion') or rm.get('caceria'):
                             if vc is not None and activa:
-                                vivos.discard(vc)
-                            quedan = {asignar_slot(rm, o)[0] for o in vivos if o in rm['members']}
-                            atq = lado_a(rm)
-                            gan = None
-                            if activa:
-                                if (3 - atq) not in quedan:
-                                    gan = atq                  # defensores eliminados
-                                elif atq not in quedan and rm.get('bomba') is None:
-                                    gan = 3 - atq              # atacantes eliminados sin bomba
+                                rm.setdefault('vivos', set(rm['members'])).discard(vc)
+                            gan = ganador_por_bajas(rm)
                             if gan:
                                 fin_de_ronda(tit, rm, gan, previo=marcador)
                             else:
@@ -1801,6 +2301,30 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                                 terminar_partida(tit, rm, 'muerte_subita')   # desempate -> gana
                         continue
 
+                    if op == (0x16, 0x66) and rm is not None:  # VOTACION PARA EXPULSAR: pedirla
+                        b = cuerpo(wire)
+                        nro, motivo = (b[0], b[1]) if len(b) > 1 else (0xff, 0xff)
+                        obj = next((o for o in rm['members'] if asignar_idx(rm, o) == nro), None)
+                        err = voto_error(rm, cid, obj, motivo)
+                        if err is None and motivo != VOTO_AUTOMATICO:
+                            inv = next((m for m in MODULOS if m.__name__ == 'inventario'), None)
+                            if inv is not None and user['name']:
+                                with db._lock:
+                                    if not inv.quitar(db.db, user['name'], VOTO_ARTICULO, 1):
+                                        err = VOTO_NO              # no tiene el articulo
+                        if err is not None:
+                            push(0x00, 0x16, 0x67, bytes([err]).ljust(16, b'\x00'))
+                            emit({'t': time.time(), 'ev': 'voto_rechazado', 'cid': cid, 'codigo': err})
+                        else:
+                            voto_empezar(tit, rm, cid, obj, motivo)
+                        continue
+
+                    if op == (0x16, 0x68) and rm is not None:  # VOTACION: un voto
+                        b = cuerpo(wire)
+                        if len(b) > 1:
+                            voto_poner(rm, cid, b[0], b[1])
+                        continue
+
                     if op == (0x16, 0x62) and rm is not None:  # ICE HOLD: revivir
                         b = cuerpo(wire)
                         n_revive = b[0] if b else 0
@@ -1824,6 +2348,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             part = rm.setdefault('part', {})
                             part.setdefault(cid, {'nombre': rm['members'].get(cid) or f'jugador{cid}',
                                                   'equipo': asignar_slot(rm, cid)[0], 'kills': 0, 'muertes': 0})
+                            part[cid]['abandono'] = False          # se habia ido y vuelve a la partida
                             rm.setdefault('entrando', set()).add(cid)
                             rm.setdefault('vivos', set()).add(cid)
                             if rm.get('icehold'):
@@ -1846,6 +2371,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                                 h.cancel()
                             rm['bomba'] = asyncio.get_event_loop().call_later(BOMBA_SEG, bomba_explota, tit, rm)
                             emit({'t': time.time(), 'ev': 'bomba_plantada', 'sala': tit})
+                            reto(rm, cid, 'bomba')
                         continue
 
                     if op == (0x16, 0x3a) and rm is not None and rm.get('destruccion'):   # BOMBA DESACTIVADA
@@ -1858,7 +2384,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
 
                     if op == (0x16, 0x32) and rm is not None and rm.get('por_rondas') and not rm.get('terminada'):
                         # Fin de una ronda que no es la ultima: el real contesta con la cuenta de antes.
-                        push(0x00, 0x16, 0x33, cuentas_db.make_result33(db.cuenta(user['name']))
+                        push(0x00, 0x16, 0x33, resultado33(user['name'], db.cuenta(user['name']))
                              if user['name'] else _MATCH_RES33)
                         continue
 
@@ -1872,35 +2398,11 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         r = (rm.get('resultados') or {}).get(user['name'])
                         if r:
                             c0 = dict(r['despues'], experiencia=r['antes']['experiencia'])
-                            push(0x00, 0x16, 0x33, cuentas_db.make_result33(c0))
+                            push(0x00, 0x16, 0x33, resultado33(user['name'], c0))
                         else:
-                            push(0x00, 0x16, 0x33, _MATCH_RES33)
-                        def _volver(rm=rm):                    # ~10 s despues: todos a la sala
-                            rm['jugando'] = False; rm['fin_at'] = None
-                            aviso_estado(rm, False)            # en la lista: "esperando" (16/2b)
-                            part = rm.get('part') or {}
-                            for oc in list(rm.get('members', {})):
-                                if oc not in conns:
-                                    continue
-                                if part and (oc not in part or part[oc].get('abandono')):
-                                    continue   # el que abandono (y volvio a entrar) no recibe resultados
-                                p = conns[oc]['push']
-                                ro = (rm.get('resultados') or {}).get(rm['members'][oc])
-                                p(0x00, 0x13, 0x67, bytes(16))
-                                if ro:
-                                    p(0x00, 0x16, 0x1b, cuentas_db.make_result1b(
-                                        _MATCH_RES1B, ro['despues'], ro['puntos'], ro['duracion']))
-                                    p(0x00, 0x16, 0x33, cuentas_db.make_result33(
-                                        ro['despues'], ro['exp'], ro['puntos'], ro['duracion'], final=True))
-                                else:
-                                    p(0x00, 0x16, 0x1b, _MATCH_RES1B)
-                                    p(0x00, 0x16, 0x33, _MATCH_RES33_FIN)
-                                if rm.get('motivo') == 'abandono':
-                                    # Real (grabacion PERFILES 03:00:44): el rival se fue -> partida no valida.
-                                    p(0x00, 0x13, 0x0f, make_system_notice(AVISO_ABANDONO))
-                        if not rm.get('volver_prog'):          # UNA sola vez por sala (cada juego manda 16/32)
-                            rm['volver_prog'] = True
-                            asyncio.get_event_loop().call_later(10.0, _volver)
+                            push(0x00, 0x16, 0x33, resultado33(user['name'], db.cuenta(user['name']))
+                                 if user['name'] else _MATCH_RES33)
+                        programar_volver(rm)                   # una sola vez por sala (cada juego manda 16/32)
                         emit({'t': time.time(), 'ev': 'partida_fin', 'cid': cid})
                         continue
 
@@ -1919,7 +2421,9 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                 quitar_de_sala(cid)
             except Exception:
                 pass
-            conns.pop(cid, None)
+            puente = (conns.pop(cid, None) or {}).get('puente')
+            if puente:
+                puente.transport.close()
             emit({'t': time.time(), 'ev': 'cierre', 'cid': cid, 'respuestas': respuestas,
                   'user': user['name'], 'salas_totales': len(rooms)})
             try:
@@ -2031,7 +2535,7 @@ async def stub_service(port, replies, session_dir, name, ordered=True, host='127
                     log.write(data); log.flush()
                     emit({'t': time.time(), 'ev': 'recv', 'bytes': len(data), 'hex': data.hex()})
                     if idx < len(replies):
-                        writer.write(replies[idx]); await writer.drain()
+                        writer.write(cable_con_ip(replies[idx], ip_para(writer))); await writer.drain()
                         emit({'t': time.time(), 'ev': 'reply', 'idx': idx, 'bytes': len(replies[idx])})
                         idx += 1
                     else:

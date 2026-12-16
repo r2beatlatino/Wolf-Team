@@ -1,0 +1,36 @@
+{
+  "_nota": "Ruleta navidena del servidor LOCAL (ver ruleta.py). Los precios y los articulos salen del cliente del Veterano (if_tag.dtx y los dibujos wv_* de forge.dat). El reparto por rondas, los dias, los pesos y la probabilidad de fallo son NUESTROS: los reales no se conocen. cantidad = dias, o unidades en los kits.",
+  "mesas": [
+    {"id": 1, "moneda": "saldo", "precio": 100000},
+    {"id": 2, "moneda": "gp", "precio": 85000},
+    {"id": 3, "moneda": "millaje", "precio": 100000}
+  ],
+  "consuelo": {"codigo": 9003, "cantidad": 1},
+  "rondas": [
+    {"fallo": 0.0, "premios": [
+      {"codigo": 9002, "cantidad": 3, "peso": 20},
+      {"codigo": 9003, "cantidad": 3, "peso": 20},
+      {"codigo": 19001, "cantidad": 10, "peso": 20},
+      {"codigo": 19501, "cantidad": 10, "peso": 20},
+      {"codigo": 18003, "cantidad": 3, "peso": 10},
+      {"codigo": 19613, "cantidad": 3, "peso": 10}
+    ]},
+    {"fallo": 0.25, "premios": [
+      {"codigo": 19613, "cantidad": 7, "peso": 25},
+      {"codigo": 18003, "cantidad": 7, "peso": 25},
+      {"codigo": 10027, "cantidad": 7, "peso": 20},
+      {"codigo": 14331, "cantidad": 7, "peso": 15},
+      {"codigo": 3940, "cantidad": 7, "peso": 10},
+      {"codigo": 7171, "cantidad": 7, "peso": 5}
+    ]},
+    {"fallo": 0.4, "premios": [
+      {"codigo": 3940, "cantidad": 30, "peso": 20},
+      {"codigo": 16050, "cantidad": 30, "peso": 18},
+      {"codigo": 16052, "cantidad": 30, "peso": 18},
+      {"codigo": 10085, "cantidad": 30, "peso": 15},
+      {"codigo": 14183, "cantidad": 30, "peso": 11},
+      {"codigo": 14184, "cantidad": 30, "peso": 11},
+      {"codigo": 7171, "cantidad": 30, "peso": 7}
+    ]}
+  ]
+}

@@ -1,6 +1,7 @@
 """A crea sala; B y C se unen. Verifica en lo que recibe A:
  - 16/05: cada jugador = [equipo][pos][flag][ID] ANTES de su nombre, con SU ID.
  - A rojo/0, B azul/0 (arriba), C rojo/1.  - 16/07 empujado: nombre e ID del que entro."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))

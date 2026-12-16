@@ -14,10 +14,26 @@ def frame(opcode,body=b''):
 def parse_frame(data,opcode):
  if len(data)<4 or struct.unpack_from('<HH',data)!=(len(data),opcode):raise ValueError('Unexpected frame')
  return data[4:]
+def buddy_dll():
+ """Buddy2.dll del juego (no va en el repo). Orden: WV_BUDDY_DLL, la carpeta del juego de jugar.py
+ (datos/jugar.json o WV_JUEGO), la del escritorio y la ruta antigua. Antes solo miraba la antigua
+ (Documents/work/client): al mudar el proyecto la mensajeria dejo de abrir el login (15/12)."""
+ import os
+ cands=[os.environ.get('WV_BUDDY_DLL')]
+ try:cands.append(os.path.join(json.loads((ROOT.parent/'datos'/'jugar.json').read_text(encoding='utf-8')).get('juego') or '','Buddy2.dll'))
+ except (OSError,ValueError):pass
+ cands+=[os.path.join(os.environ.get('WV_JUEGO') or os.path.expanduser(r'~\Desktop\wolfteam veterano\WolfVeterano'),'Buddy2.dll'),
+         str(ROOT.parent.parent/'work/client/Buddy2.dll')]
+ for c in cands:
+  if c and os.path.isfile(c):return c
+ raise FileNotFoundError('No encuentro Buddy2.dll del juego (WV_BUDDY_DLL o la carpeta del juego)')
+_CLAVE=None
 def fixed_key():
- import pefile
- pe=pefile.PE(str(ROOT.parent.parent/'work/client/Buddy2.dll'))
- return pe.get_data(0x2a1c0,16)
+ global _CLAVE
+ if _CLAVE is None:
+  import pefile
+  _CLAVE=pefile.PE(buddy_dll(),fast_load=True).get_data(0x2a1c0,16)
+ return _CLAVE
 def open_envelope(request,challenge):
  body=parse_frame(request,0x1010)
  if len(body)!=240 or len(challenge)!=4:raise ValueError('Unexpected login envelope size')

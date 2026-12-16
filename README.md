@@ -43,8 +43,27 @@ Este repositorio contiene **solo el servidor y sus herramientas**. El cliente (`
 ```bash
 pip install -r requirements.txt
 python servidor/extraer_datos.py
-python servidor/launcher.py --capture <tu carpeta proxy-game-*>
+python jugar.py
 ```
+
+`jugar.py` abre una ventana con el estado del servidor local (botón **Levantar servidor**) y un botón **Jugar**
+por cada cuenta: el juego entra directo, **sin usuario ni contraseña**, y se pueden abrir **varias cuentas a la
+vez** (cierra el mutex `SoftnyxWolfTeam.gme` que deja una sola copia). También desde la consola:
+`python jugar.py CuentaA01 CuentaB02`. No necesita el lanzador ni la web del servidor original.
+
+**Modo ventana 800×600 con nuestro propio `d3d9.dll`** ([cliente/d3d9/](cliente/d3d9/LEEME.md)): `jugar.py` lo pone en la
+carpeta del juego y acomoda cada copia en fila, con marco. El juego no trae modo ventana, y sin él la segunda copia
+no puede crear su video. El dll solo hace eso: sin antitrampas ni conexiones; Direct3D escala la imagen.
+
+**Mapas propios** ([cliente/mapas/](cliente/mapas/LEEME.md)): cinco mapas más de Deathmatch (Ice Strike, Torre Tormenta, Helipuerto,
+Azotea y Pirámide) que se añaden al menú con `python cliente/mapas/instalar.py`.
+
+El `d3d9.dll` del servidor original ("wvmira") **no se usa** en local: `jugar.py` lo aparta (queda como
+`d3d9.dll.veterano`). Lo que trae está anotado en [documentacion/d3d9_del_veterano.md](documentacion/d3d9_del_veterano.md).
+
+**Sin la web del servidor original:** `servidor/firewall_local.ps1 activar` crea una regla de firewall que no deja a
+`Wolfteam.bin` llegar a los puertos web (80/443) del servidor original, donde el `d3d9.dll` del Veterano manda los
+latidos y avisos de su antitrampas. Los puertos del juego no se tocan. Para jugar **online**: `desactivar`.
 
 Requiere **Python 3.10 o más nuevo** y permisos de administrador para el lanzador y el grabador, que usan
 **WinDivert 2.2.2** (se baja de su página oficial y va en `servidor/tools/WinDivert-2.2.2-A/x64/`).

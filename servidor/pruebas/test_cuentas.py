@@ -40,6 +40,7 @@ async def main():
     B, rb = await entrar(39797, loginB); nB = ll._parse_login_user(enc(loginB, 0), t3)
     await B.send(msg(0x12,0x00,UDP_B)); await B.rd(); await B.send(poll); await B.rd()
     await B.send(msg(0x16,0x06,bytes([1])+bytes(15))); await B.rd(); await A.rd()
+    await B.send(msg(0x16,0x3c,bytes([1])+bytes(15))); await B.rd(); await A.rd()   # B: Listo (sin Listo no entra)
     await A.send(msg(0x16,0x18,b'')); await A.rd(); await B.rd()
     await A.send(msg(0x16,0x22,b'')); await B.send(msg(0x16,0x22,b'')); await A.rd(); await B.rd()
     # 16/34 lo manda EL QUE MUERE: [numero del que mata][numero del que muere] (Ice Hold 21/11)

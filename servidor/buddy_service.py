@@ -115,6 +115,44 @@ def enviar_a(nombre, data):
         return False
 
 
+EXT = 0xC065          # subcodigo del tunel con los 16 B de 0x3104: nivel y marca que se ven en MENSAJERIA
+
+def ext_de(con, nombre):
+    """[nivel u8][numero de marca u32][u16 0][4 x u16 de la marca][0], como lo lee el juego (cshell+0x366cf0). El propio
+    juego solo lo manda al registrar la marca, y por eso los amigos se veian todos con el nivel y la marca de fabrica."""
+    import pride
+    try:
+        p = pride.de(con, nombre) or {}
+        nivel = pride._nivel(con, nombre)
+    except sqlite3.Error:
+        return None
+    m = p.get('marca') or ''
+    num = p.get('marca_num', 0) if len(m) == 12 else 0
+    return struct.pack('<BIH4HB', nivel, num, 0, *([int(m[i:i + 3]) for i in (0, 3, 6, 9)] if num else [0] * 4), 0)
+
+def nick_de(con, cuenta):
+    """El nombre que se ve. La MENSAJERIA mostraba la cuenta a quien tiene otro apodo (15/12)."""
+    import pride
+    try:
+        return pride._nick(con, cuenta)
+    except sqlite3.Error:
+        return cuenta
+
+def enviar_ext(con, destino, de_quien):
+    ext = ext_de(con, de_quien)
+    if ext:
+        enviar_a(destino, tunel_2021(de_quien, nick_de(con, de_quien), EXT, ext))
+
+def avisar_ext(con, nombres):
+    """Nivel y marca nuevos de `nombres` a los amigos que los tienen y estan conectados."""
+    if not CONEXIONES:
+        return
+    for n in nombres:
+        for quien in quienes_me_tienen(con, n):
+            if conectado(quien):
+                enviar_ext(con, quien, n)
+
+
 async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=None):
     suffix, replies = templates()
     log_path = Path(log_path) if log_path else None
@@ -132,14 +170,17 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
 
     def al_entrar(me, writer):
         amigos = amigos_de(con, me)
-        writer.write(lista_1012([(a, a, g) for a, g in amigos]) + replies[0x1011])
+        writer.write(lista_1012([(a, nick_de(con, a), g) for a, g in amigos]) + replies[0x1011])
         for a, _g in amigos:                                  # estado de mis amigos conectados
             if conectado(a): writer.write(estado_3fff(CONEXIONES[a.lower()]['nombre'], True))
         for quien in quienes_me_tienen(con, me):              # aviso a quienes me tienen
             enviar_a(quien, estado_3fff(me, True))
+        for a, _g in amigos:
+            enviar_ext(con, me, a)
+        avisar_ext(con, [me])
         pend = con.execute('SELECT id, origen, sub, datos FROM buddy_pendientes WHERE destino=? ORDER BY id', (me,)).fetchall()
         for _i, origen, sub, datos in pend:
-            writer.write(tunel_2021(origen, origen, sub, datos))
+            writer.write(tunel_2021(origen, nick_de(con, origen), sub, datos))
         if pend:
             con.execute('DELETE FROM buddy_pendientes WHERE destino=?', (me,)); con.commit()
 
@@ -154,7 +195,8 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
             if not fid or fid.lower() == me.lower():
                 writer.write(agregado_3001(fid, fid, grupo, rtc=1)); return
             con.execute('INSERT OR REPLACE INTO amigos VALUES (?,?,?,?)', (me, fid, grupo, time.time())); con.commit()
-            writer.write(agregado_3001(fid, fid, grupo) + estado_3fff(fid, conectado(fid)))
+            writer.write(agregado_3001(fid, nick_de(con, fid), grupo) + estado_3fff(fid, conectado(fid)))
+            enviar_ext(con, me, fid)
             log(session, 'amigo_agregado', amigo=fid, grupo=grupo); return
         if opcode == 0x3002:
             fid = rd_id(body)
@@ -173,8 +215,10 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
             writer.write(rtc_frame(opcode + 1)); return
         if opcode == 0x2020:
             flag, sub, data, dest = parse_2020(body)
+            if sub == EXT:                                     # el juego pone el id del pride, no el numero de la marca
+                data = ext_de(con, me) or data
             for d in dest:
-                if not enviar_a(d, tunel_2021(me, me, sub, data)) and flag == 1:
+                if not enviar_a(d, tunel_2021(me, nick_de(con, me), sub, data)) and flag == 1:
                     con.execute('INSERT INTO buddy_pendientes (destino, origen, sub, datos, creado) VALUES (?,?,?,?,?)',
                                 (d, me, sub, bytes(data), time.time())); con.commit()
             log(session, 'tunel', sub=hex(sub), destinos=dest); return
@@ -189,7 +233,13 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
             opcode, message = await receive(reader)
             if opcode != 0x1010: raise ValueError('Unexpected request')
             identity, ciphertext = open_envelope(message, challenge)
-            body = decode_body(ciphertext, derive_key(identity, b'', challenge))
+            body = None
+            for clave in (b'', b'local'):              # sin contrasena (grabado) o la que pasa jugar.py
+                try:
+                    body = decode_body(ciphertext, derive_key(identity, clave, challenge)); break
+                except ValueError:
+                    pass
+            if body is None: raise ValueError('Body validation failed')
             if len(body) != 132 or struct.unpack_from('<I', body)[0] != 27 or body[4:24].split(b'\0', 1)[0] != b'': raise ValueError('Unsupported internal access body')
             # This proves protocol envelope validity only, NOT account authentication.
             me = identity.decode('latin1', 'ignore'); identity = b''; body = b''
@@ -204,8 +254,9 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
                 opcode, message = await receive(reader, timeout=3600)
                 manejar(me, opcode, message[4:], writer, session)
                 await writer.drain()
-        except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, OSError):
-            log(session, 'connection_closed')
+        except (ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, OSError) as e:
+            # el motivo (sin datos de la cuenta): antes no se anotaba y no se veia por que fallaba el login
+            log(session, 'connection_closed', motivo=type(e).__name__, detalle=str(e)[:120], cuenta=me)
         finally:
             if me and CONEXIONES.get(me.lower(), {}).get('writer') is writer:
                 del CONEXIONES[me.lower()]

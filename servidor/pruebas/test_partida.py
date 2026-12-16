@@ -1,5 +1,6 @@
 """BLOQUE 4: partida con 2 cuentas simuladas. UDP propio en la ficha, iniciar, cargar,
 eliminaciones -> marcador, B abandona -> fin (16/27), A pide resultados -> vuelta a la sala."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))

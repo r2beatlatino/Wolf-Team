@@ -43,5 +43,22 @@ jobs:
       - name: grabador (no guarda el inicio de sesión)
         run: python pruebas/test_grabador.py
 
+      - name: equipo (los 4 conjuntos de armas se reponen si faltan o quedan vacíos)
+        run: python pruebas/test_sets_kit.py
+
       - name: broker (cifrado de la entrada)
         run: python broker/test_broker.py
+
+  dll:
+    # Nuestro d3d9.dll (modo ventana) tiene que salir EXACTO del fuente: se recompila con Zig 0.16.0 y se compara.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: el d3d9.dll del repo sale del fuente (byte a byte)
+        run: python cliente/d3d9/compilar.py --igual

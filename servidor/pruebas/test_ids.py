@@ -1,5 +1,6 @@
 """Verifica IDs unicos: A y B reciben IDs distintos en el login (13/01) y el 16/07 que llega a A
 cuando entra B lleva el ID de B (no el de A) -> A ve a B como OTRO jugador con su nombre."""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import asyncio, sys, importlib.util, os
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 os.chdir(WV); sys.path.insert(0, os.path.join(WV, 'broker'))

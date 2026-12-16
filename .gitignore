@@ -31,11 +31,16 @@ servidor/launcher.db
 *.pcapng
 *.pkl
 *_ejemplos.json
+# Capturas descifradas que usan las pruebas (ver servidor/pruebas/LEEME.md)
+servidor/pruebas/inv/
+servidor/pruebas/*_ref.txt
 
 # --- 2. NO ES NUESTRO: archivos del cliente del juego -------------------------
 *.xfs
 *.exe
 *.dll
+# ★ la única excepción: NUESTRO dll (el fuente está en cliente/d3d9/fuente/; GitHub comprueba que salga de ahí)
+!cliente/d3d9/d3d9.dll
 *.sys
 *.dtx
 *.bin
@@ -47,6 +52,8 @@ servidor/tools/
 # Tablas que extraer_datos.py saca de TU cliente
 servidor/datos_estaticos/articulos.json
 servidor/datos_estaticos/paquetes.json
+servidor/datos_estaticos/mejoras_armas.json
+servidor/datos_estaticos/oferta_del_dia.json
 servidor/datos_estaticos/tienda_completa.json
 servidor/datos_estaticos/tienda_pestanas.json
 servidor/datos_estaticos/iconos/

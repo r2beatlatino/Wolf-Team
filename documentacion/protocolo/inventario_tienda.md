@@ -56,7 +56,7 @@ Convenciones
 | 14/82 (vacío) | 14/83 | ¿tiene caja? | casi estático |
 | 14/40 (vacío) | 14/41 `0000000000100000…` | ? (login) | ESTÁTICO |
 | 14/5a (vacío) | 14/5b 16 ceros | ? (login) | ESTÁTICO |
-| 14/18 (vacío) | 14/19 16 ceros | ? (login) | ESTÁTICO |
+| 14/18 (vacío) | 14/19 | artículos que acaban de caducar (sección 15) | generar |
 | 14/56 (vacío) | 14/57 `00 36276727 …` | ? (constante en todas) | ESTÁTICO |
 | 14/2c (vacío) | 14/2d `00 31750000` (0x7531) | ? (constante A y B) | ESTÁTICO |
 | 14/7c (vacío) | 14/7d `00 01 …` | ? (constante A y B) | ESTÁTICO |
@@ -534,7 +534,7 @@ idéntico porque el set ocupa los mismos 88 B en ambos mensajes.)
 - Que el servidor deba devolver en 14/33 exactamente lo último guardado con 14/14 (B no volvió a entrar en GUION).
 - Si hay otra moneda de compra: todas las opciones del catálogo usan moneda 01.
 - Si el cliente oculta items caducados comparando la fecha con su reloj (el servidor online usa UTC).
-- Los opcodes 14/40, 14/5a, 14/18, 14/56, 14/2c, 14/7c (respuestas constantes): función desconocida; basta con copiarlas.
+- Los opcodes 14/40, 14/5a, 14/18, 14/56, 14/7c (respuestas constantes): función desconocida; basta con copiarlas.
 
 ---
 
@@ -620,3 +620,45 @@ SUPUESTO: 0x271c Reset Kill/Death y 0x272a (otro Reset Win/Lose) igual; aviso an
 
 ### Otros mensajes nuevos de ROPA2 (sin programar)
 `12/14 → 12/15` (16 ceros), `13/52 → 13/53` (`01 e903…` → `000000 bea20d00 01 e903…`), `16/08` y `16/86` (sala).
+
+## 15. Revisión completa del inventario (15/12)
+
+| Mensaje | Formato | De dónde sale | Estado |
+|---|---|---|---|
+| 16/05 y 16/07, bloque de equipo | 16 × u16 (piezas 2..16 del set 0 y un 0) + personaje rojo + personaje azul; cada uno `[n][n × u16]` = código, aspecto y ropa | 32 de 32 iguales a las grabaciones | ✅ |
+| 16/07 a toda la sala tras 14/14, 14/38 y 14/3a | el registro del que cambió, también para él | GUION 21:07:01, PERFILES 02:59:04 | ✅ |
+| 14/18 → 14/19 | `00 [n] + n × [uid u32][código u16]`: lo caducado, que ya no vuelve en 14/31 | PERFILES, MODOS3, GRABADOR | ✅ |
+| 14/28 → 14/29 | gasta 1 de cada consumible **antes** de contestar (10 → 9 → 8…), una vez por partida | 12 de 12 | ✅ |
+| 14/74 → 14/75 | `00 00 00 [código u16]` (bytes 4-5 de la petición) | 6 de 6 | ✅ |
+| 14/1e → 14/1f | `[uid]` → `00`: descartar | cliente; nunca grabado | 🟡 |
+| 14/31, 8 bytes tras el código | 4 × u16: mejora puesta en cada casilla (0 = ninguna) | cliente; en las grabaciones nadie tenía mejoras | 🟡 |
+| 14/0c → 14/0d | poner mejora: `[uid][casilla 0-3][u16]` → `00 [gold][cash][uid][casilla]` | cliente; nunca grabado | 🟡 |
+| 14/0e → 14/0f | quitar mejora: `[uid][casilla]` → `00 [uid][casilla]` | cliente; nunca grabado | 🟡 |
+| 14/20 → 14/21 | kit, las 4 mejoras de golpe: `[uid][4 × u16][uid kit][código kit]` → `00 [uid][caducidad][días][uid kit][kits que quedan]` | cliente; nunca grabado | 🟡 |
+| 14/4a → 14/4b | carrito: `[?][n] + n × [código][días][0][moneda][precio u32][u32][paquete u32][k][k × 5 bytes]` | cliente; nunca grabado | 🟡 |
+| 14/08 | revender: se contesta error `FA` + texto 331, sin cobrar | sin datos del real | ❌ |
+| 14/2c → 14/2d | ONE A DAY, la oferta: vacío → `00 [código u16][ms que quedan u32][unidades en Gold u32][unidades en Cash u32]` | cliente; el real siempre contestó agotada (30001, ceros) | 🟡 |
+| 14/2a → 14/2b | ONE A DAY, comprar: `[código u16][1 Gold / 2 Cash][precio u32][0 u32]` → `00 [gold u32][cash u32][uid][código][caducidad][días u16][0][origen][es cantidad]` | cliente; nunca grabado | 🟡 |
+| 14/42, 14/44, 14/4e, 14/64, 14/6c, 14/72, 14/7e | nadie los envió en las grabaciones ni en local | sin datos del real | ⬜ |
+
+Errores: primer byte `FA` + u16 = número de texto del propio juego.
+
+ONE A DAY: `oneadayshop.dat` (registros de 16 B: código, desde, hasta, día del mes; sorteo sobre 10000) dice qué puede salir
+cada día y `shopdata.dat` a qué precio (+338 Gold, +342 Cash). `extraer_datos.py` lo saca a `oferta_del_dia.json` (no va al
+repo; sin él la pestaña sale agotada, como en el Veterano). SUPUESTOS en `inventario.py`: 30 días por compra
+(`OFERTA_DIAS`) y 20 unidades al día de cada opción para todo el servidor (`OFERTA_UNIDADES`).
+
+Mejoras de armas (mira, láser, silenciador…): 185 armas admiten 4. `extraer_datos.py` saca la tabla del juego de cada uno
+(`mejoras_armas.json`, no va al repo). Se pagan con Gold y el precio depende de los días del arma: más de 60, más de 30, más
+de 7, más de 1, o menos. Quitarlas no devuelve Gold. Suben los WP del arma.
+
+**Kit de mejora (Full up kit, 10020).** El juego pide su precio, pero el real nunca lo contesta: sin precio no aparece en la
+tienda. Lo vendemos nosotros, en Cash, con los precios de `servidor/tienda_propia.json`. El juego guarda los precios en
+`IP_KSG.dat` con la versión (u32 en el byte 5 de 14/3f y de 14/41) y solo los vuelve a pedir si cambia: por eso la versión
+sale del contenido de ese archivo. El botón TIENDA del aviso solo abre la tienda (EX ITEM), sin decir al
+servidor qué se busca; para comprarlo directamente está `!kit 1`, `!kit 3` o `!kit 5` en el chat.
+
+EX-Items que aplica el servidor al acabar la partida (porcentajes de la descripción del juego): GP Plus 30 %, GP Plusx2 60 %,
+Gold Plus 30 %, Plus Combo 30 % de los dos, Plus Combo Ultimate 100 %, Power User Ticket y Power Plus Combo 50 %.
+Penalty Zero: abandonar no cuenta como derrota. Los de efecto dentro de la partida (reaparición, invulnerabilidad, lobos)
+los aplica el propio juego. SUPUESTO.

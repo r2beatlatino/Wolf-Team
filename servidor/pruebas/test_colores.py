@@ -7,6 +7,7 @@
 En el juego (local 20/11): un estado 6 o 7 guardado hacia que el personaje saliera "sin equipar".
     python pruebas/test_colores.py
 """
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import os
 import sys
 import tempfile

@@ -8,6 +8,7 @@ TMP = tempfile.mkdtemp()
 os.environ['WV_CUENTAS_DB'] = os.path.join(TMP, 'prueba.db')
 sys.path.insert(0, WV)
 import inventario as inv
+inv._propia = {}                                     # se compara con el real, que no vende nada nuestro
 from modulos_ctx import Ctx
 try:
     import regalos
@@ -65,6 +66,7 @@ con.execute("INSERT INTO cuentas (nombre, experiencia, dinero, nivel, creada, ul
 A, outA, _ = nuevo_ctx('CuentaA01')
 inv.al_login(A)
 A_PID = 10824
+inv._oferta = {}                  # sin datos de ONE A DAY contesta agotada, como el real
 for op, rop in [((0x14, 0x30), (0x14, 0x31)), ((0x14, 0x32), (0x14, 0x33)), ((0x14, 0x36), (0x14, 0x37)),
                 ((0x14, 0x34), (0x14, 0x35)), ((0x14, 0x1c), (0x14, 0x1d)), ((0x14, 0x82), (0x14, 0x83)),
                 ((0x14, 0x40), (0x14, 0x41)), ((0x14, 0x5a), (0x14, 0x5b)), ((0x14, 0x56), (0x14, 0x57)),

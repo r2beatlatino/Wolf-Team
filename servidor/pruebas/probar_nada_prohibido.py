@@ -23,12 +23,12 @@ import tempfile
 RAIZ = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True,
                       cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
 
-BINARIOS_PERMITIDOS = set()          # (ninguno por ahora)
+BINARIOS_PERMITIDOS = {'cliente/d3d9/d3d9.dll'}   # nuestro dll: sale de cliente/d3d9/fuente (GitHub lo comprueba)
 TIPOS = ('.xfs', '.exe', '.dll', '.sys', '.dtx', '.png', '.jpg', '.jpeg', '.bmp', '.db', '.db-wal', '.db-shm',
          '.sqlite', '.bin', '.dat', '.pak', '.jsonl', '.pcapng', '.etl', '.pkl', '.zip', '.rar', '.7z', '.key', '.pem')
 NOMBRES = re.compile(r'(?:^|/)(?:cuentas_local\.db|[^/]*seed[^/]*\.bin|[^/]*_ejemplos\.json)$', re.I)
 # Tablas sacadas del cliente (wolf.xfs): nombres, paquetes, tienda. Deben generarse desde el juego de cada uno.
-DEL_CLIENTE = re.compile(r'datos_estaticos/(?:articulos|paquetes|tienda_completa|tienda_pestanas)\.json$')
+DEL_CLIENTE = re.compile(r'datos_estaticos/(?:articulos|paquetes|mejoras_armas|tienda_completa|tienda_pestanas)\.json$')
 # IPs que SI pueden aparecer: locales, la de documentacion (192.0.2.x), el server original del juego (lo que
 # redirige launcher.py) y numeros de version con forma de IP.
 IPS_CONOCIDAS = {'127.0.0.1', '0.0.0.0', '192.0.2.1', '149.34.50.94', '1.1.0.1', '1.0.0.0', '8.8.8.8', '1.1.1.1'}
@@ -92,10 +92,19 @@ def reves():
         sys.exit(2)
 
 
+def pruebas_sin_base_temporal(raiz):
+    """Cada test_*.py usa una base temporal. Sin eso escribe cuentas y partidas en la base real (paso el 15/12)."""
+    d = os.path.join(raiz, 'servidor', 'pruebas')
+    return [('servidor/pruebas/' + n, 'no usa base temporal (falta "import _base_temporal")')
+            for n in sorted(os.listdir(d)) if n.startswith('test_') and n.endswith('.py') and n != 'test_pride2_part.py'
+            and not re.search(r"^import _base_temporal|os\.environ\['WV_CUENTAS_DB'\]\s*=",
+                              open(os.path.join(d, n), encoding='utf-8').read(), re.M)]
+
+
 def main():
     reves()
     archivos = subprocess.run(['git', 'ls-files', '-z'], capture_output=True, cwd=RAIZ).stdout.decode('utf-8').split('\0')
-    malos = problemas(RAIZ, [a for a in archivos if a])
+    malos = problemas(RAIZ, [a for a in archivos if a]) + pruebas_sin_base_temporal(RAIZ)
     if not malos:
         print('→ TODO BIEN (', len(archivos) - 1, 'archivos revisados )')
         return

@@ -59,13 +59,14 @@ Validación: 0x3735 (14133, "Tattoo (Phoenix GL) Set") → 0x2F76, 0x4E3A, 0x523
 - `exitemdata.dat`: registros variables `u32 código, ffffffff, ffffffff, u32 uso, …` + rutas .dtx de icono (2974 códigos).
   `uso` (+12) = 25/26 en las cajas 17xxx, 5…113 en cupones 15xxx, 0 en casi todo lo demás (semántica PROBABLE).
 - `weapondata.dat`: registros `u32 código, ffffff7f, …` + ruta .dtx (4005 registros).
-- `shopdata.dat`, `buynowdata.dat`, `oneadayshop.dat`, `forge.dat`, `upgradedata.dat`… no decodificados.
+- `shopdata.dat`, `upgradedata.dat` y `oneadayshop.dat`: los lee `servidor/extraer_datos.py` (formato en sus comentarios).
+- `buynowdata.dat`, `forge.dat`… no decodificados.
 
 ## 5. Reproducir (solo lectura del xfs; ~5 MB en disco)
 En el repo, `servidor/extraer_datos.py` hace lo mismo con **tu** wolf.xfs (variable `WV_JUEGO` con la carpeta del juego):
 ```
 cd servidor
-python extraer_datos.py   # genera datos_estaticos/articulos.json, paquetes.json, tienda_completa.json, tienda_pestanas.json
+python extraer_datos.py   # genera datos_estaticos/articulos.json, paquetes.json, tienda_completa.json, tienda_pestanas.json, mejoras_armas.json
 ```
 `xfs.py` expone `open_xfs()`, `read_header(m)`, `parse_index(idx)` y `read_chunks(m, offset, tamaño_real)` para
 extraer cualquier otro archivo por nombre sin descomprimir el resto.

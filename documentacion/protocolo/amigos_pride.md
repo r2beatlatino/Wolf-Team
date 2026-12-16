@@ -91,7 +91,8 @@ fijo 52 B (0x34) con ceros; nicks en UTF-16LE de tamaño fijo 40 B.
 - **0x3104 SET_EXTUSER** (16 B): `[u8 0x3d][u32 pride_id][u16 0][u16 m1][u16 m2][u16 m3][u16 m4][u8 0]`.
   Ej.: `3d 8d000000 0000 2303 2303 ab01 8a03 00` = pride 0x8d, marca 803-803-427-906. **0x3105**: `[u16 0]`.
   Inmediatamente después el cliente manda túnel 0xC065 con esos mismos 16 B a sus amigos (flag 0). VERIFICADO.
-  (0x3d: ver §3.1; sin pride presumiblemente pride_id=0 – PROBABLE.)
+  El primer byte es el nivel. Al recibirlo, el cliente usa el u32 como número de marca (cshell+0x366cf0): el servidor
+  local manda el 0xC065 de cada amigo al entrar, con su nivel y su marca.
 
 **Túnel 0x2020 (cliente -> servidor)** – VERIFICADO + CÓDIGO (`CBuddy2::TunnelPacket`):
 
@@ -190,7 +191,8 @@ Respuestas: op cliente `17/NN` → servidor `17/NN+1` salvo donde se indica.
 | 14/84 | 14/85 | flags del jugador | vacío | `[00][u8 f][u32 0][u8 1]`; f=1 con pride, 3 con pride+marca | PROBABLE |
 | 17/14 | 17/15 + **17/19** | (entrar/registrar en pride) | `[u32 pride_id]`+basura | 17/15 = 16×00; 17/19 = `[00][u32 pride_id]` | VERIFICADO bytes / DESCONOCIDO sentido |
 | 17/3e | 17/3f | ? | `[u32 pride_id][u16 0x000e]`+basura | 16×00 | DESCONOCIDO, estático |
-| 17/48 | 17/49 | ? (tras editar intro) | vacío | 16×00 | DESCONOCIDO, estático |
+| 17/48 | 17/49 | CADENA DE PRIDE: miembros conectados | vacío | `[0][n]` × `[La cuenta][Lu nick][orden u32]`, máx. 50, de mayor a menor | CÓDIGO (cshell+0x317920) |
+| 17/46 | 17/47 | mi grado en la cadena | vacío | `[0][?][grado: 0 OFF, 1–4, 100 Bingo][conectados]` | CÓDIGO (cshell+0x317770) |
 | 17/32 | — | aviso sin respuesta | `[u32 pride_id][u8 0x3d]`+basura | — | DESCONOCIDO |
 | 17/1e | 17/1f | **lista de miembros** | vacío | §3.4 | VERIFICADO |
 | 17/40 | 17/41 | miembros conectados (sondeo cada 30-60 s) | vacío | `[00][u8 n][La id]×n` | VERIFICADO formato / PROBABLE "conectados" |
@@ -240,17 +242,18 @@ Propuesta local: guardar `disolver_en = ahora + 10 min`; mientras tanto 17/07 in
 pride y miembros y, a quien esté conectado, refrescar listas (15/03 / 16/05 sin clan).
 
 ### 3.6 Pride en otras pantallas (para que se vea el clan) – VERIFICADO, implementar en el lobby
-- **15/03** (lista del lobby): tras el nick UTF-16 de cada jugador va `[Lu nombre_pride]` (vacío = `00`).
+- **15/03** (lista del lobby): tras el nick UTF-16 de cada jugador van `[Lu nombre_pride][La marca]` (vacío = `00`);
+  el cliente lee los 12 dígitos aquí (cshell+0x224c40), así la ven todos. El u32 antes de la cuenta es el número de marca.
 - **16/05 / 16/07** (sala): tras el nick van `[Lu nombre_pride][La marca]`; además el u32 que precede al nombre
-  (`3d 00000000 [u32]`) vale 0x04e6 en ambos miembros de FULL y 0 sin pride (otros clanes: 0x04cf, 0x0409) → valor ligado
-  al pride, DESCONOCIDO (probable puntuación/ícono); con 0 funciona sin pride.
+  (`3d 00000000 [u32]`) vale 0x04e6 en ambos miembros de FULL y 0 sin pride (otros clanes: 0x04cf, 0x0409) → es el
+  **número de la marca**: el cliente guarda la imagen por ese número (una marca nueva necesita otro); 0 = sin marca.
 Esto lo genera `local_lobby.py` (no modificado aquí): `_PLIST_STATS21` / `_RINFO_*` hoy fijan "sin clan".
 
 ---
 
 ## 4. Estático vs. dependiente del estado, y empujes
 
-**Estáticos** (bytes fijos): 0x1011, 0x3151, 0x3105 (`0000`), 17/4f, 17/15, 17/3f, 17/49, 17/1d, 14/87 (16×00).
+**Estáticos** (bytes fijos): 0x1011, 0x3151, 0x3105 (`0000`), 17/4f, 17/15, 17/3f, 17/1d, 14/87 (16×00).
 17/19 solo lleva el pride_id.
 
 **Generados por estado**: 0x1012, 0x3001, 0x3003, 0x3fff, 0x2021, 13/1d, 14/85, 17/01, 17/03, 17/05, 17/07, 17/0b,
@@ -411,6 +414,10 @@ contra estos bytes en `servidor/pruebas/test_amigos_pride.py` (75/75 OK).
 - Registro de miembro: el byte de rango es `08` solo para el MASTER; un SUB-MASTER sigue con `00` (el SUB solo aparece en la cola).
 - 17/0e con `[u8 0]` = **rechazar** → 17/0f con `[00][00]` en lugar de `[01][00]`, al que decide y al solicitante. VERIFICADO.
 - Un SUB-MASTER puede ver (17/10) y aceptar/rechazar solicitudes ("puedes aceptar y rechazar solicitudes").
+
+- **Botones de administrar** (Aceptar, Rechazar, Ceder, Expulsar; medido en el cliente el 15/12): solo salen si el nombre
+  propio (13/35) es IGUAL al nombre del MASTER del pride (17/01, 17/07). `La` = cuenta, `Lu` = apodo. El 13/35 lleva el
+  nombre con su largo real, sin rellenar con espacios.
 
 **Opcodes nuevos**
 

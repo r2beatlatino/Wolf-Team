@@ -186,6 +186,8 @@ class LocalServices:
     def _run(self):
         os.environ.setdefault('WV_NIVELES', '1')        # niveles por experiencia (tabla de Softnyx)
         import local_lobby, buddy_service
+        lan = physical_adapter_ip()
+        local_lobby.IP_LAN = bytes(int(x) for x in lan.split('.')) if lan else None
         loop = asyncio.new_event_loop(); asyncio.set_event_loop(loop); self.loop = loop
         async def go():
             self.session_dir.mkdir(parents=True, exist_ok=True)
@@ -199,6 +201,11 @@ class LocalServices:
             grupos, next_seq, rmap, roster = local_lobby.principal_responder_data(self.capture_dir, 39702)
             main = await local_lobby.principal_server(
                 REAL_PORTS['main'], grupos, next_seq, rmap, roster, self.session_dir, 'main', host=self.host)
+            try:                                        # la ventana RANK del juego; sin ella todo lo demas anda
+                import ranking_web
+                await ranking_web.start_service(host=self.host)
+            except OSError as e:
+                print('Ranking apagado:', e, flush=True)
             self.ready.set()
             async with buddy, broker, main:
                 await asyncio.gather(buddy.serve_forever(), broker.serve_forever(), main.serve_forever())
@@ -215,6 +222,18 @@ class LocalServices:
     def stop(self):
         if self.loop:
             self.loop.call_soon_threadsafe(self.loop.stop)
+
+
+def sin_seleccion():
+    """Quita la "edicion rapida" de la consola: con un clic dentro, Windows congela el programa en su siguiente print
+    y el servidor dejaba de ver stop.request (16/12)."""
+    if os.name != 'nt':
+        return
+    import ctypes
+    k = ctypes.WinDLL('kernel32'); k.GetStdHandle.restype = ctypes.c_void_p
+    h = ctypes.c_void_p(k.GetStdHandle(-10)); modo = ctypes.c_uint32()
+    if k.GetConsoleMode(h, ctypes.byref(modo)):
+        k.SetConsoleMode(h, (modo.value & ~0x40) | 0x80)      # sin QUICK_EDIT; EXTENDED_FLAGS para que valga
 
 
 def count_connections(session_dir):
@@ -317,6 +336,7 @@ def main():
 
     services = None; proxy = None; game = None; current_host = args.host_first
     try:
+        sin_seleccion()
         # 2) Servicios locales en 0.0.0.0 (cubren 127.0.0.1 y la IP LAN a la vez).
         services = LocalServices(str(cap), session_dir, host='0.0.0.0')
         services.start()

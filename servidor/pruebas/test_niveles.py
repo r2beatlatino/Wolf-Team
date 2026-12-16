@@ -1,5 +1,6 @@
 """Niveles por experiencia (tabla oficial de Softnyx en los 67 rangos del Veterano) y nivel de cada jugador
 en las listas (15/03, 16/05, 16/07).   python pruebas/test_niveles.py"""
+import _base_temporal  # base de cuentas temporal (nunca la real)
 import os
 import sys
 

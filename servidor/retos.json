@@ -1,0 +1,4 @@
+{
+  "_nota": "minimo_por_equipo: jugadores en CADA equipo para que una partida cuente. El real pide 3 (texto 12103 del juego); aqui 1 para poder probar con pocas cuentas.",
+  "minimo_por_equipo": 1
+}
