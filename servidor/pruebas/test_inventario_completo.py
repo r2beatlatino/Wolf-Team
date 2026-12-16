@@ -51,11 +51,27 @@ chk(pedir(0x1e, uid(3001))[0] == 0xfa and tiene(3001), 'ni el arma basica')
 chk(pedir(0x1e, uid(10040)) == bytes(16) and not tiene(10040), 'tirar un articulo')
 chk(pedir(0x1e, uid(10040))[0] == 0xfa and pedir(0x1e)[0] == 0xfa, 'tirar algo que no tengo')
 
+# mejoras: datos inventados (los del juego no van al repo)
+inv._mejoras = {'armas': {'3008': [1, 5, 8, 11], '3007': [0, 5, 0, 0]}, 'mejoras': {str(k): {'precios': [p * x for x in (50, 30, 20, 5, 1)]} for k, p in ((1, 540), (5, 2160), (8, 270), (11, 1080))}}
+def puestas(x):
+    b = inv.cuerpo_14_31(con, N); i = b.find(struct.pack('<IH', B + x, x)); return struct.unpack_from('<4H', b, i + 6)
+for x in (3007, 3008): inv.agregar(con, N, x, 30)
+g = lambda: inv.monedas(con, N)['gp']
+con.execute('UPDATE cuentas SET experiencia=100000 WHERE nombre=?', (N,)); m = inv.monedas(con, N)
+b = pedir(0x0c, uid(3008) + bytes([1, 5, 0]))
+chk(b[:14] == b'\0' + struct.pack('<IIIB', 100000 - 43200, m['saldo'], B + 3008, 1) and g() == 56800, 'poner mira a un arma de 30 dias: 43.200 de Gold')
+chk(puestas(3008) == (0, 5, 0, 0), 'la mira sale en el inventario (14/31)')
+chk(pedir(0x0c, uid(3008) + bytes([1, 5, 0]))[0] == 0xfa and g() == 56800, 'la misma mejora no se cobra dos veces')
+chk(pedir(0x0c, uid(3007) + bytes(3))[0] == 0xfa and pedir(0x0c, uid(3001) + bytes(3))[0] == 0xfa and pedir(0x0c, uid(3008) + bytes([9, 0, 0]))[0] == 0xfa and g() == 56800, 'casilla o arma que no admite mejoras: nada')
+chk(pedir(0x0c, uid(3007) + bytes([1, 5, 0]))[0] == 0 and pedir(0x0c, uid(3008) + bytes([3, 11, 0]))[:3] == b'\xfa' + struct.pack('<H', 340) and g() == 13600, 'sin Gold suficiente: aviso y sin cobrar')
+chk(pedir(0x0e, uid(3008) + b'\1')[:6] == b'\0' + uid(3008) + b'\1' and puestas(3008) == (0, 0, 0, 0) and g() == 13600, 'quitar la mira (no devuelve Gold)')
+chk(pedir(0x0e, uid(3008) + b'\1')[0] == 0xfa, 'quitar lo que no hay')
+chk([inv.precio_mejora(1, d) for d in (90, 60, 30, 7, 1, 0xffff)] == [27000, 16200, 10800, 2700, 540, 540], 'precio segun los dias, como el juego')
 inv.agregar(con, N, 10040, 2)
-antes = con.execute('SELECT caducidad FROM inv_items WHERE nombre=? AND codigo=12150', (N,)).fetchone()[0]
-b = pedir(0x20, uid(12150) + bytes(8) + uid(10040) + struct.pack('<H', 10040))
+antes = con.execute('SELECT caducidad FROM inv_items WHERE nombre=? AND codigo=3008', (N,)).fetchone()[0]
+b = pedir(0x20, uid(3008) + bytes(8) + uid(10040) + struct.pack('<H', 10040))
 cad = b[6:20].decode()
-chk(b[0] == 0 and u32(b, 1) == B + 12150 and (inv._parse_fecha(cad) - inv._parse_fecha(antes)).days == 7 and struct.unpack_from('<HIH', b, 20) == (14, B + 10040, 1), 'mejorar: 7 dias mas y gasta un kit')
+chk(b[0] == 0 and u32(b, 1) == B + 3008 and puestas(3008) == (1, 5, 8, 11) and (inv._parse_fecha(cad) - inv._parse_fecha(antes)).days == 7 and struct.unpack_from('<HIH', b, 20) == (37, B + 10040, 1), 'kit: las 4 mejoras, 7 dias mas y gasta un kit')
 chk(pedir(0x20, uid(3001) + bytes(8) + uid(10040) + bytes(2))[0] == 0xfa and tiene(10040) == 1, 'lo permanente no se mejora ni gasta kit')
 
 m0 = inv.monedas(con, N)
@@ -65,7 +81,9 @@ chk(b[:5] == bytes([0, 2, 0, 0, 1]) and struct.unpack_from('<HI', b, 5) == (6000
 o = 5 + 6 + 15 + 3
 chk(b[o] == 1 and struct.unpack_from('<III', b, o + 1) == (m1['gp'], m1['millaje'], m1['saldo']), 'el que no alcanza va marcado y al final los contadores')
 chk(m0['saldo'] - m1['saldo'] == 500 and tiene(60001) and not tiene(60002) and bool(avisos), 'solo se cobra lo comprado')
-for op in (0x08, 0x0c, 0x0e, 0x2a):
+inv.quitar(con, N, 3008); inv.agregar(con, N, 3008, 7)
+chk(puestas(3008) == (0, 0, 0, 0), 'un arma nueva llega sin mejoras')
+for op in (0x08, 0x2a):
     chk(pedir(op, uid(12150) + bytes(8))[0] == 0xfa and inv.monedas(con, N) == m1 and tiene(12150), f'14/{op:02x}: aviso, sin cobrar ni quitar')
 db = cuentas_db.Cuentas(); M = 'CuentaB02'
 def partida(res='victoria'):

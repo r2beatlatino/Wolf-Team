@@ -127,6 +127,10 @@ CREATE TABLE IF NOT EXISTS inv_caja_premios (
     dias   INTEGER NOT NULL,
     peso   INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS inv_mejoras (        -- mejoras puestas en las armas (mira, laser...)
+    nombre TEXT NOT NULL, codigo INTEGER NOT NULL, casilla INTEGER NOT NULL, mejora INTEGER NOT NULL,
+    PRIMARY KEY (nombre, codigo, casilla)
+);
 CREATE TABLE IF NOT EXISTS inv_caducados (      -- lo que se quito por caducar (copia, por si hay que devolverlo)
     nombre TEXT NOT NULL, codigo INTEGER NOT NULL, caducidad TEXT, cuando TEXT
 );
@@ -223,6 +227,20 @@ def catalogo():
         _catalogo = dict(articulos={int(k): v for k, v in d['articulos'].items()},
                          grabadas={g['md5']: g['respuestas_hex'] for g in d['grabadas']})
     return _catalogo
+
+
+_mejoras = None
+
+
+def mejoras_de_armas():
+    """datos_estaticos/mejoras_armas.json (lo genera extraer_datos.py desde el juego)."""
+    global _mejoras
+    if _mejoras is None:
+        try:
+            _mejoras = json.loads((_DATOS.parent / 'mejoras_armas.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            _mejoras = {'armas': {}, 'mejoras': {}}
+    return _mejoras
 
 
 _ARTICULOS_JSON = Path(__file__).resolve().parent / 'datos_estaticos' / 'articulos.json'
@@ -375,6 +393,7 @@ def _agregar_uno(con, nombre, codigo, dias):
     ahora = _ahora()
     r = con.execute('SELECT * FROM inv_items WHERE nombre=? AND codigo=?', (nombre, codigo)).fetchone()
     if r is None:
+        con.execute('DELETE FROM inv_mejoras WHERE nombre=? AND codigo=?', (nombre, codigo))   # arma nueva: sin mejoras
         if cant:
             cad, d = PERM, max(1, int(dias or 1))
         elif perm:
@@ -499,12 +518,15 @@ def cuerpos_14_31(con, nombre):
     """Inventario general en PARTES de hasta 250 articulos (SUPUESTO: el real nunca paso de 62;
     el 14/8b que va despues de la lista parece ser la marca de fin). Con <= 250 es identico al real."""
     rows = con.execute("SELECT * FROM inv_items WHERE nombre=? AND lista='general' ORDER BY orden", (nombre,)).fetchall()
+    mej = {}
+    for m in con.execute('SELECT codigo, casilla, mejora FROM inv_mejoras WHERE nombre=?', (nombre,)):
+        mej.setdefault(m[0], [0] * 4)[m[1]] = m[2]
     paginas = [rows[i:i + POR_PAGINA_31] for i in range(0, len(rows), POR_PAGINA_31)] or [[]]
     out = []
     for pg in paginas:
         b = bytes([0, len(pg) & 0xff])
         for r in pg:
-            b += struct.pack('<IH', BASE + r['codigo'], r['codigo']) + bytes(8) + _sa(r['caducidad']) \
+            b += struct.pack('<IH', BASE + r['codigo'], r['codigo']) + struct.pack('<4H', *mej.get(r['codigo'], (0,) * 4)) + _sa(r['caducidad']) \
                 + struct.pack('<HBB', r['dias'] & 0xffff, 0, r['flag'])
         out.append(cuerpo16(b))
     return out
@@ -962,21 +984,72 @@ def _puestos(con, nombre):
     return out - {0}
 
 
+def precio_mejora(mejora, dias):
+    """Gold que muestra el juego: depende de los dias del arma (0x2ab7a8 del cliente)."""
+    p = mejoras_de_armas()['mejoras'][str(mejora)]['precios']
+    dias = dias - 0x10000 if dias > 0x7fff else dias
+    return p[0 if dias > 60 else 1 if dias > 30 else 2 if dias > 7 else 3 if dias > 1 else 4]
+
+
+def _pedido_mejora(con, nombre, body):
+    """[uid u32][casilla u8] -> (fila del arma, casilla, mejora que admite, mejora puesta) o None."""
+    if len(body) < 5 or body[4] > 3:
+        return None
+    code = struct.unpack_from('<I', body)[0] - BASE
+    r = con.execute('SELECT * FROM inv_items WHERE nombre=? AND codigo=?', (nombre, code)).fetchone()
+    admite = mejoras_de_armas()['armas'].get(str(code), [0] * 4)[body[4]]
+    if r is None or not admite:
+        return None
+    p = con.execute('SELECT mejora FROM inv_mejoras WHERE nombre=? AND codigo=? AND casilla=?', (nombre, code, body[4])).fetchone()
+    return r, body[4], admite, p[0] if p else 0
+
+
+def h_poner_mejora(ctx, body):                     # 14/0c [uid][casilla][u16] -> 14/0d 00 [gold][cash][uid][casilla]
+    """Pone una mejora del arma (mira, laser, silenciador...) pagando con Gold. Formato y precios leidos del cliente."""
+    def f(con, nombre):
+        q = _pedido_mejora(con, nombre, body)
+        if q is None or q[3]:
+            return _error(3206 if q is None else 3203)       # "No existe mejora alguna" / "ya esta mejorado"
+        r, casilla, mejora, _ = q
+        if not cobrar(con, nombre, 'gp', precio_mejora(mejora, r['dias'])):
+            return _error(340)                               # "No tienes suficiente gold."
+        con.execute('INSERT INTO inv_mejoras VALUES (?,?,?,?)', (nombre, r['codigo'], casilla, mejora)); con.commit()
+        m = monedas(con, nombre)
+        return cuerpo16(b'\0' + struct.pack('<IIIB', m['gp'], m['saldo'], BASE + r['codigo'], casilla))
+    ctx.push(0x14, 0x0d, _con_lock(ctx, f))
+
+
+def h_quitar_mejora(ctx, body):                    # 14/0e [uid][casilla] -> 14/0f 00 [uid][casilla]  (no devuelve Gold)
+    def f(con, nombre):
+        q = _pedido_mejora(con, nombre, body)
+        if q is None or not q[3]:
+            return _error(3206)
+        con.execute('DELETE FROM inv_mejoras WHERE nombre=? AND codigo=? AND casilla=?', (nombre, q[0]['codigo'], q[1])); con.commit()
+        return cuerpo16(b'\0' + struct.pack('<IB', BASE + q[0]['codigo'], q[1]))
+    ctx.push(0x14, 0x0f, _con_lock(ctx, f))
+
+
 _KITS_MEJORA = (10020, 10021, 10022)               # Full up kit (1, 3 y 5 veces)
 
 
 def h_mejorar(ctx, body):                          # 14/20 -> 14/21
-    """[uid][4 x parte u16][uid del kit][codigo del kit u16] -> 00 [uid][caducidad][dias u16][uid kit][kits que quedan u16].
+    """Kit de mejora: pone las 4 mejoras de golpe y alarga el arma.
+    [uid][4 x mejora u16][uid del kit][codigo del kit u16] -> 00 [uid][caducidad][dias u16][uid kit][kits que quedan u16].
     Formato leido del cliente; suma 7 dias, como dice su propio texto ("extendida por 7 dias")."""
     uid, kit = struct.unpack_from('<I8xI', body) if len(body) >= 16 else (0, 0)
 
     def f(con, nombre):
         q = 'SELECT * FROM inv_items WHERE nombre=? AND codigo=?'
         a, b = (con.execute(q, (nombre, x - BASE)).fetchone() for x in (uid, kit))
-        if a is None or b is None or uid == kit or not (b['es_cantidad'] or kit - BASE in _KITS_MEJORA) or a['es_cantidad'] or a['caducidad'] in ('', PERM):
+        if a is None or b is None or uid == kit or not (b['es_cantidad'] or kit - BASE in _KITS_MEJORA) or a['es_cantidad'] or a['caducidad'] in ('', PERM) \
+                or str(uid - BASE) not in mejoras_de_armas()['armas']:
             return None
         quitar(con, nombre, kit - BASE, 1)
-        n = _agregar_uno(con, nombre, uid - BASE, 7); con.commit()
+        n = _agregar_uno(con, nombre, uid - BASE, 7)
+        for i, x in enumerate(mejoras_de_armas()['armas'][str(uid - BASE)]):
+            if x:
+                con.execute('INSERT OR REPLACE INTO inv_mejoras VALUES (?,?,?,?)', (nombre, uid - BASE, i, x))
+        con.commit()
         return b'\0' + struct.pack('<I', uid) + _sa(n['caducidad']) + struct.pack('<HIH', n['dias'], kit, b['dias'] - 1 if b['es_cantidad'] else 0)
     r = _con_lock(ctx, f)
     ctx.push(0x14, 0x21, cuerpo16(r) if r else _error(3208))
@@ -1020,7 +1093,7 @@ def h_carrito(ctx, body):                          # 14/4a (comprar varios) -> 1
 
 
 def _no_disponible(b1):
-    """Botones que el Veterano no usa (reventa, piezas sueltas de armas): error claro y no se cobra ni se quita nada."""
+    """Botones que el Veterano no usa (reventa): error claro y no se cobra ni se quita nada."""
     def h(ctx, body):
         ctx.push(0x14, b1, _error(331))            # "No es posible su compra"
     return h
@@ -1033,8 +1106,8 @@ OPS = {
     (0x14, 0x20): h_mejorar,
     (0x14, 0x4a): h_carrito,
     (0x14, 0x08): _no_disponible(0x09),
-    (0x14, 0x0c): _no_disponible(0x0d),
-    (0x14, 0x0e): _no_disponible(0x0f),
+    (0x14, 0x0c): h_poner_mejora,
+    (0x14, 0x0e): h_quitar_mejora,
     (0x14, 0x2a): _no_disponible(0x2b),
     (0x14, 0x28): h_cantidades,
     (0x14, 0x30): h_inventario,

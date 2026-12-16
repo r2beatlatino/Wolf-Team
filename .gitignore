@@ -52,6 +52,7 @@ servidor/tools/
 # Tablas que extraer_datos.py saca de TU cliente
 servidor/datos_estaticos/articulos.json
 servidor/datos_estaticos/paquetes.json
+servidor/datos_estaticos/mejoras_armas.json
 servidor/datos_estaticos/tienda_completa.json
 servidor/datos_estaticos/tienda_pestanas.json
 servidor/datos_estaticos/iconos/

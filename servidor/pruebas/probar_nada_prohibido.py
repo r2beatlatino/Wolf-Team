@@ -28,7 +28,7 @@ TIPOS = ('.xfs', '.exe', '.dll', '.sys', '.dtx', '.png', '.jpg', '.jpeg', '.bmp'
          '.sqlite', '.bin', '.dat', '.pak', '.jsonl', '.pcapng', '.etl', '.pkl', '.zip', '.rar', '.7z', '.key', '.pem')
 NOMBRES = re.compile(r'(?:^|/)(?:cuentas_local\.db|[^/]*seed[^/]*\.bin|[^/]*_ejemplos\.json)$', re.I)
 # Tablas sacadas del cliente (wolf.xfs): nombres, paquetes, tienda. Deben generarse desde el juego de cada uno.
-DEL_CLIENTE = re.compile(r'datos_estaticos/(?:articulos|paquetes|tienda_completa|tienda_pestanas)\.json$')
+DEL_CLIENTE = re.compile(r'datos_estaticos/(?:articulos|paquetes|mejoras_armas|tienda_completa|tienda_pestanas)\.json$')
 # IPs que SI pueden aparecer: locales, la de documentacion (192.0.2.x), el server original del juego (lo que
 # redirige launcher.py) y numeros de version con forma de IP.
 IPS_CONOCIDAS = {'127.0.0.1', '0.0.0.0', '192.0.2.1', '149.34.50.94', '1.1.0.1', '1.0.0.0', '8.8.8.8', '1.1.1.1'}

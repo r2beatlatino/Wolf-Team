@@ -46,6 +46,7 @@ Programado contra grabaciones reales, pero **nadie lo jugó todavía** en el ser
 | Habilidades del lobo: equipar | 1 cuenta | 🟡 |
 | Garras, tatuajes, personaje y Wolf Special Ability visibles en partida | 2 cuentas | 🟡 |
 | Inventario: caducados al entrar, consumibles por partida, descartar, carrito | 1 cuenta | 🟡 |
+| Mejorar armas: poner y quitar mira, láser, silenciador…; kit completo | 1 cuenta con un arma comprada | 🟡 |
 | Retos (DESAFIAR) y emblemas | 2 cuentas | 🟡 |
 | Ranking de facción: entrar, donar | 2 cuentas | 🟡 |
 | Aviso al agregar a quien ya es amigo | 2 cuentas | 🟡 |

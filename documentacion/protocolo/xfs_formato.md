@@ -65,7 +65,7 @@ Validación: 0x3735 (14133, "Tattoo (Phoenix GL) Set") → 0x2F76, 0x4E3A, 0x523
 En el repo, `servidor/extraer_datos.py` hace lo mismo con **tu** wolf.xfs (variable `WV_JUEGO` con la carpeta del juego):
 ```
 cd servidor
-python extraer_datos.py   # genera datos_estaticos/articulos.json, paquetes.json, tienda_completa.json, tienda_pestanas.json
+python extraer_datos.py   # genera datos_estaticos/articulos.json, paquetes.json, tienda_completa.json, tienda_pestanas.json, mejoras_armas.json
 ```
 `xfs.py` expone `open_xfs()`, `read_header(m)`, `parse_index(idx)` y `read_chunks(m, offset, tamaño_real)` para
 extraer cualquier otro archivo por nombre sin descomprimir el resto.

@@ -631,12 +631,19 @@ SUPUESTO: 0x271c Reset Kill/Death y 0x272a (otro Reset Win/Lose) igual; aviso an
 | 14/28 → 14/29 | gasta 1 de cada consumible **antes** de contestar (10 → 9 → 8…), una vez por partida | 12 de 12 | ✅ |
 | 14/74 → 14/75 | `00 00 00 [código u16]` (bytes 4-5 de la petición) | 6 de 6 | ✅ |
 | 14/1e → 14/1f | `[uid]` → `00`: descartar | cliente; nunca grabado | 🟡 |
-| 14/20 → 14/21 | `[uid][4 × u16][uid kit][código kit]` → `00 [uid][caducidad][días][uid kit][kits que quedan]` | cliente; nunca grabado | 🟡 |
+| 14/31, 8 bytes tras el código | 4 × u16: mejora puesta en cada casilla (0 = ninguna) | cliente; en las grabaciones nadie tenía mejoras | 🟡 |
+| 14/0c → 14/0d | poner mejora: `[uid][casilla 0-3][u16]` → `00 [gold][cash][uid][casilla]` | cliente; nunca grabado | 🟡 |
+| 14/0e → 14/0f | quitar mejora: `[uid][casilla]` → `00 [uid][casilla]` | cliente; nunca grabado | 🟡 |
+| 14/20 → 14/21 | kit, las 4 mejoras de golpe: `[uid][4 × u16][uid kit][código kit]` → `00 [uid][caducidad][días][uid kit][kits que quedan]` | cliente; nunca grabado | 🟡 |
 | 14/4a → 14/4b | carrito: `[?][n] + n × [código][días][0][moneda][precio u32][u32][paquete u32][k][k × 5 bytes]` | cliente; nunca grabado | 🟡 |
-| 14/08, 14/0c, 14/0e, 14/2a | revender, piezas de arma, otra compra: se contesta error `FA` + texto 331, sin cobrar | sin datos del real | ❌ |
+| 14/08, 14/2a | revender, otra compra: se contesta error `FA` + texto 331, sin cobrar | sin datos del real | ❌ |
 | 14/42, 14/44, 14/4e, 14/64, 14/6c, 14/72, 14/7e | nadie los envió en las grabaciones ni en local | sin datos del real | ⬜ |
 
 Errores: primer byte `FA` + u16 = número de texto del propio juego.
+
+Mejoras de armas (mira, láser, silenciador…): 185 armas admiten 4. `extraer_datos.py` saca la tabla del juego de cada uno
+(`mejoras_armas.json`, no va al repo). Se pagan con Gold y el precio depende de los días del arma: más de 60, más de 30, más
+de 7, más de 1, o menos. Quitarlas no devuelve Gold. Suben los WP del arma.
 
 EX-Items que aplica el servidor al acabar la partida (porcentajes de la descripción del juego): GP Plus 30 %, GP Plusx2 60 %,
 Gold Plus 30 %, Plus Combo 30 % de los dos, Plus Combo Ultimate 100 %, Power User Ticket y Power Plus Combo 50 %.
