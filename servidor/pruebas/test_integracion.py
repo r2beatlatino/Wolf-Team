@@ -11,7 +11,7 @@ SCR = os.path.dirname(os.path.abspath(__file__))
 exec(open(os.path.join(SCR, 'test_partida.py'), encoding='utf-8').read().split('async def main')[0].split('import type3_cipher as t3')[1])
 res=[]
 def check(n,ok,det=''): res.append(ok); print(('OK   ' if ok else 'FALLA'), n, det)
-check('modulos cargados', sorted(m.__name__ for m in ll.MODULOS) == ['eventos','inventario','pride','regalos','ruleta','usar_items'], str([m.__name__ for m in ll.MODULOS]))
+check('modulos cargados', sorted(m.__name__ for m in ll.MODULOS) == ['eventos','faccion','inventario','pride','regalos','retos','ruleta','usar_items'], str([m.__name__ for m in ll.MODULOS]))
 inv = next(m for m in ll.MODULOS if m.__name__ == 'inventario')
 async def main():
     g,ns,rmap,ros=ll.principal_responder_data(A1)
