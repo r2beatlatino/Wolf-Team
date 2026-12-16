@@ -73,7 +73,7 @@ def leer_atributos(xfs):
     f = open(xfs, 'rb'); m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     idx = _indice(m)
     nombres = ['weapontext.dat', 'exitemtext.dat', 'setitemdata.dat', 'exitemdata.dat', 'weapondata.dat', 'shopdata.dat',
-               'upgradedata.dat']
+               'upgradedata.dat', 'oneadayshop.dat']
     return {n: _leer(m, *idx['root/wt_attributes/' + n]) for n in nombres}
 
 
@@ -132,6 +132,19 @@ def mejoras_armas(a):
     return armas, mejoras
 
 
+def oferta_del_dia(a):
+    """oneadayshop: registros de 16 B [codigo][desde][hasta][dia del mes], sorteo sobre 10000 (el juego no lo lee: lo
+    usa el servidor). Precios de la oferta: shopdata +338 en Gold y +342 en Cash (leido del juego abierto)."""
+    o, s = a['oneadayshop.dat'], a['shopdata.dat']
+    precios = {struct.unpack_from('<I', s, i + 4)[0]: struct.unpack_from('<2I', s, i + 338) for i in range(0, len(s), REG_TIENDA)}
+    dias = {}
+    for i in range(0, len(o), 16):
+        c, desde, hasta, dia = struct.unpack_from('<4I', o, i)
+        if all(precios.get(c, (0, 0))) and hasta > desde:      # 14018-14020 no estan en la tienda de este juego
+            dias.setdefault(str(dia), []).append([c, hasta - desde, *precios[c]])
+    return dias
+
+
 def generar(a, cat):
     w = textos(a['weapontext.dat'], 5); e = textos(a['exitemtext.dat'], 3)
     nombre = lambda c: (w.get(c) or e.get(c) or [None])[0]
@@ -184,6 +197,8 @@ def generar(a, cat):
                    'tienda': 'WC' if r[8] == 4 else 'Cash', 'b9': r[9]}
     armas, mejoras = mejoras_armas(a)
     return dict(
+        oferta_del_dia={'descripcion': 'ONE A DAY: dia del mes -> [[codigo, peso en el sorteo, precio en Gold, precio en Cash], ...]',
+                        'articulos': oferta_del_dia(a)},
         mejoras_armas={'descripcion': 'arma -> 4 mejoras; mejora -> precios en Gold segun los dias del arma '
                                       '(>60, >30, >7, >1, resto) y WP', 'armas': armas, 'mejoras': mejoras},
         paquetes={'descripcion': 'paquete (decimal) -> [[codigo_item, dias_o_cantidad], ...] (setitemdata.dat); nombres = exitemtext.dat',

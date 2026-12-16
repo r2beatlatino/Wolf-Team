@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS inv_mejoras (        -- mejoras puestas en las armas 
 CREATE TABLE IF NOT EXISTS inv_caducados (      -- lo que se quito por caducar (copia, por si hay que devolverlo)
     nombre TEXT NOT NULL, codigo INTEGER NOT NULL, caducidad TEXT, cuando TEXT
 );
+CREATE TABLE IF NOT EXISTS inv_oferta (         -- ONE A DAY: unidades vendidas por dia y opcion (1 Gold, 2 Cash)
+  dia TEXT NOT NULL, opcion INTEGER NOT NULL, vendidas INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (dia, opcion));
 CREATE TABLE IF NOT EXISTS inv_compras (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nombre TEXT, codigo INTEGER, dias INTEGER, precio INTEGER, resultado INTEGER, cuando TEXT
@@ -265,6 +267,37 @@ def mejoras_de_armas():
         except (OSError, ValueError):
             _mejoras = {'armas': {}, 'mejoras': {}}
     return _mejoras
+
+
+# ---- ONE A DAY (la oferta del dia). En el Veterano sale siempre agotada (14/2d con el 30001 y 0 unidades en todas las
+# grabaciones); el formato se leyo del juego y los articulos y precios salen de sus datos (oneadayshop.dat y shopdata.dat).
+OFERTA_DIAS = 30             # SUPUESTO: los datos no dicen la duracion; el precio es ~3/4 del de 30 dias del catalogo
+OFERTA_UNIDADES = 20         # SUPUESTO: unidades al dia de cada opcion, para todo el servidor
+_oferta = None
+
+
+def oferta_de_hoy():
+    """(codigo, precio en Gold, precio en Cash, milisegundos que le quedan) o None si faltan los datos. Se sortea por
+    fecha: todo el dia sale la misma aunque se reinicie el servidor."""
+    global _oferta
+    if _oferta is None:
+        try:
+            _oferta = json.loads((_DATOS.parent / 'oferta_del_dia.json').read_text(encoding='utf-8'))['articulos']
+        except (OSError, ValueError, KeyError):
+            _oferta = {}
+    ya = datetime.datetime.now()
+    filas = _oferta.get(str(ya.day))
+    if not filas:
+        return None
+    c, _peso, gold, cash = random.Random(ya.date().isoformat()).choices(filas, weights=[f[1] for f in filas])[0]
+    fin = datetime.datetime.combine(ya.date() + datetime.timedelta(days=1), datetime.time())
+    return c, gold, cash, int((fin - ya).total_seconds() * 1000)
+
+
+def _oferta_quedan(con, opcion):
+    r = con.execute('SELECT vendidas FROM inv_oferta WHERE dia=? AND opcion=?',
+                    (datetime.date.today().isoformat(), opcion)).fetchone()
+    return max(0, OFERTA_UNIDADES - (r[0] if r else 0))
 
 
 _ARTICULOS_JSON = Path(__file__).resolve().parent / 'datos_estaticos' / 'articulos.json'
@@ -1123,6 +1156,48 @@ def h_carrito(ctx, body):                          # 14/4a (comprar varios) -> 1
         _aviso(ctx, f'Saldo insuficiente: {len(avisos)} artículo(s) no se compraron ni se cobraron.')
 
 
+def h_oferta(ctx, body):                           # 14/2c -> 14/2d 00 [codigo][ms que quedan][unidades en Gold][en Cash]
+    o = oferta_de_hoy()
+    if o is None:
+        ctx.push(0x14, 0x2d, bytes.fromhex('00317500000000000000000000000000')); return     # agotada, como el real
+    q = _con_lock(ctx, lambda con, nombre: [_oferta_quedan(con, 1), _oferta_quedan(con, 2)])
+    ctx.push(0x14, 0x2d, cuerpo16(b'\0' + struct.pack('<H3I', o[0], o[3], *q)))
+
+
+def h_oferta_comprar(ctx, body):                   # 14/2a [codigo][opcion 1 Gold / 2 Cash][precio][0] -> 14/2b
+    """14/2b = 00 [Gold][Cash] + el articulo como en 14/05 (leido del juego). Se cobra el precio del servidor."""
+    code, opcion = struct.unpack_from('<HB', body) if len(body) >= 3 else (0, 0)
+    o = oferta_de_hoy()
+
+    def f(con, nombre):
+        if o is None or code != o[0] or opcion not in (1, 2):
+            return 'La oferta del dia ya cambio.'
+        if not _oferta_quedan(con, opcion):
+            return 'La oferta del dia esta agotada.'
+        bolsa, visible = (('gp', 'Gold'), ('saldo', 'Cash'))[opcion - 1]
+        precio = o[opcion]
+        if not cobrar(con, nombre, bolsa, precio):
+            return f'No tienes {visible} suficiente: hacen falta {precio}.'
+        con.execute('INSERT INTO inv_oferta VALUES (?,?,1) ON CONFLICT (dia, opcion) DO UPDATE SET vendidas=vendidas+1',
+                    (datetime.date.today().isoformat(), opcion))
+        con.execute('INSERT INTO inv_compras (nombre,codigo,dias,precio,resultado,cuando) VALUES (?,?,?,?,0,?)',
+                    (nombre, code, OFERTA_DIAS, precio, _fmt(_ahora())))
+        it = agregar(con, nombre, code, OFERTA_DIAS)
+        if it['codigo'] != code:                   # paquete: se muestra el paquete, como en 14/05
+            it = dict(codigo=code, dias=OFERTA_DIAS, es_cantidad=0, caducidad=_caducidad(OFERTA_DIAS))
+        m = monedas(con, nombre)
+        return [(0x14, 0x2b, cuerpo16(b'\0' + struct.pack('<IIIH', m['gp'], m['saldo'], BASE + code, code)
+                                      + _sa(it['caducidad']) + struct.pack('<HBBB', it['dias'] & 0xffff, 0, 2,
+                                                                           it.get('es_cantidad', 0))))] \
+            + _cuerpos_refresco(con, nombre)
+    r = _con_lock(ctx, f)
+    if isinstance(r, str):
+        ctx.push(0x14, 0x2b, _error(331))          # "No es posible su compra"
+        _aviso(ctx, r); return
+    for x in r:
+        ctx.push(*x)
+
+
 def _no_disponible(b1):
     """Botones que el Veterano no usa (reventa): error claro y no se cobra ni se quita nada."""
     def h(ctx, body):
@@ -1165,7 +1240,7 @@ OPS = {
     (0x14, 0x08): _no_disponible(0x09),
     (0x14, 0x0c): h_poner_mejora,
     (0x14, 0x0e): h_quitar_mejora,
-    (0x14, 0x2a): _no_disponible(0x2b),
+    (0x14, 0x2a): h_oferta_comprar,
     (0x14, 0x28): h_cantidades,
     (0x14, 0x30): h_inventario,
     (0x14, 0x32): h_sets,
@@ -1185,7 +1260,7 @@ OPS = {
     (0x14, 0x40): lambda ctx, body: ctx.push(0x14, 0x41, cuerpo16(bytes(5) + struct.pack('<I', version_precios()))),
     (0x14, 0x5a): _constante(0x5b, bytes(16)),
     (0x14, 0x56): _constante(0x57, bytes.fromhex('00362767270000000000000000000000')),
-    (0x14, 0x2c): _constante(0x2d, bytes.fromhex('00317500000000000000000000000000')),
+    (0x14, 0x2c): h_oferta,
     (0x14, 0x7c): _constante(0x7d, bytes.fromhex('00010000000000000000000000000000')),
     (0x14, 0x58): _constante(0x59, bytes(16)),     # GUION2: 10/10 respuestas en cero (funcion desconocida)
 }

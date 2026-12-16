@@ -534,7 +534,7 @@ idéntico porque el set ocupa los mismos 88 B en ambos mensajes.)
 - Que el servidor deba devolver en 14/33 exactamente lo último guardado con 14/14 (B no volvió a entrar en GUION).
 - Si hay otra moneda de compra: todas las opciones del catálogo usan moneda 01.
 - Si el cliente oculta items caducados comparando la fecha con su reloj (el servidor online usa UTC).
-- Los opcodes 14/40, 14/5a, 14/18, 14/56, 14/2c, 14/7c (respuestas constantes): función desconocida; basta con copiarlas.
+- Los opcodes 14/40, 14/5a, 14/18, 14/56, 14/7c (respuestas constantes): función desconocida; basta con copiarlas.
 
 ---
 
@@ -636,10 +636,17 @@ SUPUESTO: 0x271c Reset Kill/Death y 0x272a (otro Reset Win/Lose) igual; aviso an
 | 14/0e → 14/0f | quitar mejora: `[uid][casilla]` → `00 [uid][casilla]` | cliente; nunca grabado | 🟡 |
 | 14/20 → 14/21 | kit, las 4 mejoras de golpe: `[uid][4 × u16][uid kit][código kit]` → `00 [uid][caducidad][días][uid kit][kits que quedan]` | cliente; nunca grabado | 🟡 |
 | 14/4a → 14/4b | carrito: `[?][n] + n × [código][días][0][moneda][precio u32][u32][paquete u32][k][k × 5 bytes]` | cliente; nunca grabado | 🟡 |
-| 14/08, 14/2a | revender, otra compra: se contesta error `FA` + texto 331, sin cobrar | sin datos del real | ❌ |
+| 14/08 | revender: se contesta error `FA` + texto 331, sin cobrar | sin datos del real | ❌ |
+| 14/2c → 14/2d | ONE A DAY, la oferta: vacío → `00 [código u16][ms que quedan u32][unidades en Gold u32][unidades en Cash u32]` | cliente; el real siempre contestó agotada (30001, ceros) | 🟡 |
+| 14/2a → 14/2b | ONE A DAY, comprar: `[código u16][1 Gold / 2 Cash][precio u32][0 u32]` → `00 [gold u32][cash u32][uid][código][caducidad][días u16][0][origen][es cantidad]` | cliente; nunca grabado | 🟡 |
 | 14/42, 14/44, 14/4e, 14/64, 14/6c, 14/72, 14/7e | nadie los envió en las grabaciones ni en local | sin datos del real | ⬜ |
 
 Errores: primer byte `FA` + u16 = número de texto del propio juego.
+
+ONE A DAY: `oneadayshop.dat` (registros de 16 B: código, desde, hasta, día del mes; sorteo sobre 10000) dice qué puede salir
+cada día y `shopdata.dat` a qué precio (+338 Gold, +342 Cash). `extraer_datos.py` lo saca a `oferta_del_dia.json` (no va al
+repo; sin él la pestaña sale agotada, como en el Veterano). SUPUESTOS en `inventario.py`: 30 días por compra
+(`OFERTA_DIAS`) y 20 unidades al día de cada opción para todo el servidor (`OFERTA_UNIDADES`).
 
 Mejoras de armas (mira, láser, silenciador…): 185 armas admiten 4. `extraer_datos.py` saca la tabla del juego de cada uno
 (`mejoras_armas.json`, no va al repo). Se pagan con Gold y el precio depende de los días del arma: más de 60, más de 30, más

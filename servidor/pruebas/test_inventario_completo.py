@@ -83,7 +83,7 @@ chk(b[o] == 1 and struct.unpack_from('<III', b, o + 1) == (m1['gp'], m1['millaje
 chk(m0['saldo'] - m1['saldo'] == 500 and tiene(60001) and not tiene(60002) and bool(avisos), 'solo se cobra lo comprado')
 inv.quitar(con, N, 3008); inv.agregar(con, N, 3008, 7)
 chk(puestas(3008) == (0, 0, 0, 0), 'un arma nueva llega sin mejoras')
-for op in (0x08, 0x2a):
+for op in (0x08,):
     chk(pedir(op, uid(12150) + bytes(8))[0] == 0xfa and inv.monedas(con, N) == m1 and tiene(12150), f'14/{op:02x}: aviso, sin cobrar ni quitar')
 db = cuentas_db.Cuentas(); M = 'CuentaB02'
 def partida(res='victoria'):
@@ -127,5 +127,19 @@ inv.agregar(con, N, 3007, 7)
 inv._mejoras['armas']['3007'] = [1, 5, 8, 11]
 b = pedir(0x20, uid(3007) + bytes(8) + uid(10020) + struct.pack('<H', 10020))
 chk(b[0] == 0 and puestas(3007) == (1, 5, 8, 11) and con.execute('SELECT dias FROM inv_items WHERE nombre=? AND codigo=10020', (N,)).fetchone()[0] == 2, 'usar un kit comprado: 4 mejoras y quedan 2')
+# ---- ONE A DAY (oferta inventada: todos los dias el arma 3040 a 18900 Gold / 185 Cash)
+inv._oferta = {str(d): [[3040, 1, 18900, 185]] for d in range(1, 32)}; inv.OFERTA_UNIDADES = 2
+b = pedir(0x2c); ms = u32(b, 3)
+chk(b[0] == 0 and struct.unpack_from('<H', b, 1)[0] == 3040 and 0 < ms <= 86400000 and (u32(b, 7), u32(b, 11)) == (2, 2), 'oferta: 14/2d con codigo, tiempo y unidades')
+oferta = lambda op, c=3040: pedir(0x2a, struct.pack('<HBII', c, op, 1, 0))     # el precio que manda el cliente no cuenta
+con.execute('UPDATE cuentas SET experiencia=20000 WHERE nombre=?', (N,)); con.commit()
+m0 = inv.monedas(con, N); b = oferta(1); m1 = inv.monedas(con, N); n = b[15]
+chk(b[0] == 0 and (u32(b, 1), u32(b, 5)) == (1100, m0['saldo']) == (m1['gp'], m1['saldo']) and (u32(b, 9), struct.unpack_from('<H', b, 13)[0]) == (B + 3040, 3040)
+    and struct.unpack_from('<HBBB', b, 16 + n) == (30, 0, 2, 0) and tiene(3040) == 30, 'oferta en Gold: 14/2b, cobra 18900 y entrega 30 dias')
+chk(oferta(1)[0] == 0xfa and bool(avisos) and inv.monedas(con, N) == m1, 'sin Gold suficiente: aviso y no cobra')
+oferta(2); oferta(2); m2 = inv.monedas(con, N)
+chk(m1['saldo'] - m2['saldo'] == 370 and m2['gp'] == m1['gp'] and tiene(3040) == 90, 'oferta en Cash: 185 cada una')
+chk(oferta(2)[0] == 0xfa and inv.monedas(con, N) == m2 and (u32(pedir(0x2c), 7), u32(sal[0][1], 11)) == (1, 0), 'agotada la de Cash, queda una de Gold')
+chk(oferta(2, 3042)[0] == 0xfa and tiene(3042) is None, 'otro articulo que no es el del dia: no')
 print('TODO BIEN' if not fallos else f'FALLOS {fallos}')
 sys.exit(bool(fallos))
