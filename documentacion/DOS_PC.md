@@ -22,7 +22,7 @@ Una PC hace de servidor (PC 1) y en las dos se juega. Hace falta que estén en l
 ## Cómo funciona
 - En la PC 1 no cambia nada: WinDivert desvía el juego al servidor local.
 - En la PC 2, `jugar.py` escribe la IP de la PC 1 en `server.txt` (el original queda en `server.txt.veterano`).
-- El servidor cambia su propia IP en los mensajes que dicen a dónde conectarse (11/01, 11/05, 13/01, 13/09, 05/0c), solo para las
+- El servidor cambia su propia IP en los mensajes que dicen a dónde conectarse (11/01, 11/05, 13/09, 05/0c), solo para las
   conexiones que vienen de otra PC.
 - Cada juego avisa su IP de casa en 12/00, y con ella se encuentran entre sí en la partida.
 

@@ -45,9 +45,10 @@ async def login(otra):
     srv = await ll.principal_server(39804, g, ns, rmap, ros, os.path.join(WV, 'pruebas'), 'test_otra', host='127.0.0.1')
     c = Cli(*await asyncio.open_connection('127.0.0.1', 39804)); await c.send(loginA); r = await c.rd()
     c.w.close(); srv.close(); await srv.wait_closed()
-    return [x for op in ll.CON_IP for x in get(r, *op)]
+    return [x for op in ll.CON_IP for x in get(r, *op)], get(r, 0x13, 0x01)
 
-de_aqui, de_otra = asyncio.run(login(False)), asyncio.run(login(True))
+(de_aqui, _), (de_otra, udp) = asyncio.run(login(False)), asyncio.run(login(True))
+check('13/01 (UDP 39703) se queda como esta: aqui nadie contesta', any(ll.IP_VETERANO in x for x in udp) and not any(IP in x for x in udp))
 check('principal, desde esta PC: la de siempre', any(ll.IP_VETERANO in x for x in de_aqui) and not any(IP in x for x in de_aqui))
 check('principal, desde otra PC: la de esta PC', any(IP in x for x in de_otra) and not any(ll.IP_VETERANO in x for x in de_otra))
 

@@ -397,9 +397,12 @@ def _pl_udp(p):
 # direccion PRIVADA en ambos lugares para que los juegos se encuentren directo.
 # ---- OTRA PC DE LA CASA: sin WinDivert, su juego va directo a la IP de esta PC (la pone jugar.py en su server.txt).
 # Los mensajes que le dicen a que servidor conectarse llevan la IP del Veterano en binario: 11/01 y 11/05 (entrada),
-# 13/01, 13/09 y 05/0c (principal). A una conexion de otra PC se le pone la IP por la que entro; a las de esta, nada.
+# 13/09 y 05/0c (principal). A una conexion de otra PC se le pone la IP por la que entro; a las de esta, nada.
+# 13/01 NO se cambia: es el servicio UDP 39703, donde el juego pregunta su direccion antes de mandar 12/00. Aqui no hay
+# nadie que conteste y el juego se quedaba cargando (visto con otra PC, 16/12). Va al original, como en esta PC.
+# PENDIENTE: contestarlo aqui (pregunta de 20 bytes con cifrado propio, sin descifrar).
 IP_VETERANO = bytes([149, 34, 50, 94])
-CON_IP = {(0x11, 0x01), (0x11, 0x05), (0x13, 0x01), (0x13, 0x09), (0x05, 0x0c)}
+CON_IP = {(0x11, 0x01), (0x11, 0x05), (0x13, 0x09), (0x05, 0x0c)}
 
 
 def ip_para(writer):
