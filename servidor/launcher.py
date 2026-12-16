@@ -186,6 +186,8 @@ class LocalServices:
     def _run(self):
         os.environ.setdefault('WV_NIVELES', '1')        # niveles por experiencia (tabla de Softnyx)
         import local_lobby, buddy_service
+        lan = physical_adapter_ip()
+        local_lobby.IP_LAN = bytes(int(x) for x in lan.split('.')) if lan else None
         loop = asyncio.new_event_loop(); asyncio.set_event_loop(loop); self.loop = loop
         async def go():
             self.session_dir.mkdir(parents=True, exist_ok=True)

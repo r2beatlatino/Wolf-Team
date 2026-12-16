@@ -22,6 +22,10 @@ class Conexion:
 check('otra PC: la IP por la que entro', ll.ip_para(Conexion('192.168.7.20', '192.168.7.10')) == IP)
 check('esta PC (127.0.0.1 o su propia IP): nada', ll.ip_para(Conexion('127.0.0.1', '127.0.0.1')) is None
       and ll.ip_para(Conexion('192.168.7.10', '192.168.7.10')) is None)
+ll.IP_LAN = IP
+check('con IP_LAN, esta PC recibe la misma direccion que la otra (sin eso, C114)',
+      ll.ip_para(Conexion('127.0.0.1', '127.0.0.1')) == ll.ip_para(Conexion('192.168.7.20', '192.168.7.10')) == IP)
+ll.IP_LAN = None
 check('solo se toca en los mensajes que llevan la IP del servidor', ll.con_ip(0x16, 0x05, ll.IP_VETERANO, IP) == ll.IP_VETERANO)
 
 

@@ -405,12 +405,18 @@ IP_VETERANO = bytes([149, 34, 50, 94])
 CON_IP = {(0x11, 0x01), (0x11, 0x05), (0x13, 0x09), (0x05, 0x0c)}
 
 
+# Las dos PC tienen que recibir la MISMA direccion del servidor: con 149.34.50.94 aqui y la de casa alla, el saludo UDP
+# entre los juegos se rechazaba en los dos sentidos y salia C114. Con la misma, partida entera entre
+# dos PC (16/12, medido). PROBABLE: entra en el cifrado del saludo. La pone launcher.py.
+IP_LAN = None
+
+
 def ip_para(writer):
-    """IP de esta PC vista desde la conexion (4 bytes), o None si el juego esta en esta misma PC."""
+    """IP de esta PC vista desde la conexion (4 bytes); para un juego de esta misma PC, IP_LAN."""
     try:
         lejos, aqui = (writer.get_extra_info(k)[0] for k in ('peername', 'sockname'))
         if lejos.startswith('127.') or lejos == aqui:
-            return None
+            return IP_LAN
         return bytes(int(x) for x in aqui.split('.'))
     except (TypeError, ValueError, AttributeError):
         return None
@@ -463,6 +469,10 @@ class Puente(asyncio.DatagramProtocol):
                          'de': de, 'a': self.cid, 'desde': f'{addr[0]}:{addr[1]}', 'bytes': len(data)})
         if otro and destino and de != self.cid:
             otro.transport.sendto(data, destino)
+            self.n = getattr(self, 'n', 0) + 1
+            if self.n <= 60:                # diagnostico: los primeros mensajes del saludo entre juegos
+                self.avisar({'t': time.time(), 'ev': 'puente_msg', 'de': de, 'a': self.cid, 'bytes': len(data),
+                             'hex': data[:48].hex()})
 
 
 async def abrir_puente(conns, cid, avisar, host='0.0.0.0'):
@@ -487,17 +497,17 @@ def udp_privada(hello):
     return '.'.join(map(str, hello[6:10])), int.from_bytes(hello[10:12], 'big')
 
 
-def con_puente(body, conns, cid, ip):
+def con_puente(body, conns, cid, ip, modo=''):
     """Cambia en las fichas la direccion de los jugadores de OTRA PC por su puerto de apoyo, para el que recibe (cid)."""
     yo = conns.get(cid, {}).get('user', {}).get('udp')
-    if not yo:
+    if not yo or modo == 'directo':
         return body
     for c, k in list(conns.items()):
         el = k['user'].get('udp')
-        if c == cid or not el or not k.get('puente') or el[6:10] == yo[6:10]:
+        if c == cid or not el or not k.get('puente') or (el[6:10] == yo[6:10] and modo != 'todos'):
             continue
         apoyo = (ip or yo[6:10]) + k['puente'].puerto.to_bytes(2, 'big')
-        body = bytes(body).replace(udp_field_from_hello(el), apoyo + apoyo)
+        body = bytes(body).replace(udp_field_from_hello(el), apoyo + (el[6:12] if modo == 'real' else apoyo))
     return body
 
 
@@ -1016,6 +1026,14 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
     #   conns[cid]    = {'push': fn, 'user': {'name','room'}}
     rooms = {}
     conns = {}
+
+    def puente_modo():
+        """Para probar sin reiniciar, puente.modo en la carpeta de sesion: todos (tambien los de una misma PC), real
+        (apoyo + direccion de casa, como el original) o directo (sin puente)."""
+        try:
+            return (Path(session_dir) / 'puente.modo').read_text().strip()
+        except OSError:
+            return ''
     _cid = {'n': 0}
     db = cuentas_db.Cuentas(cuentas_db.DB_PATH)   # BLOQUE 6: cuentas y partidas locales
     MOD_OPS = {}
@@ -1679,7 +1697,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         seq = 0; buf = b''; en_grupos = True; idx = {}; respuestas = 0; latidos = 0
         last_push = time.time()
         user = {'name': None, 'room': None}
-        ip = ip_para(writer)                     # None: el juego esta en esta PC
+        ip = ip_para(writer)                     # None: se dejan las direcciones grabadas
 
         def send_resp(b0, b2, b1, body):
             nonlocal seq
@@ -1714,7 +1732,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                                 body = pr.perfil_con_podio(db.db, pr.perfil_con_pride(db.db, user['name'], body))
                         except Exception as e:
                             emit({'t': time.time(), 'ev': 'perfil_pride_ERROR', 'error': repr(e)})
-            body = con_puente(con_ip(b2, b1, rewrite_pid(body, b2, b1, pid), ip), conns, cid, ip)
+            body = con_puente(con_ip(b2, b1, rewrite_pid(body, b2, b1, pid), ip), conns, cid, ip, puente_modo())
             writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
             if b2 == 0x16 and b1 == 0x01:          # y cuales de esas salas estan jugando (16/2b, como en vivo)
                 # (15/12) El aviso "jugando" solo les llegaba a los que ya estaban en el lobby cuando empezo
@@ -1730,7 +1748,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
             nonlocal seq
             try:
                 writer.write(t3.encrypt_message(b0, b1, b2, seq,
-                                                con_puente(con_ip(b2, b1, body, ip), conns, cid, ip))); seq += 1
+                                                con_puente(con_ip(b2, b1, body, ip), conns, cid, ip, puente_modo()))); seq += 1
             except Exception:
                 pass
         def al_lobby():                          # listas que pide el juego al volver de una sala

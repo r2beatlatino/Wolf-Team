@@ -36,7 +36,7 @@ Programado contra grabaciones reales, pero **nadie lo jugó todavía** en el ser
 | Cacería de Wolf: partida entera (rondas sin revivir, cambio de lado) | 4 cuentas, 2 contra 2 | 🟡 |
 | Votación para expulsar | 4 cuentas en partida; la que pide necesita el artículo Kick Vote (10039) | 🟡 |
 | ONE A DAY: ver la oferta y comprarla con Gold o con Cash | 1 cuenta | 🟡 |
-| Dos PC en la misma casa ([DOS_PC.md](DOS_PC.md)) | 2 PC, una partida | ⬜ |
+| Dos PC en la misma casa ([DOS_PC.md](DOS_PC.md)) | 2 PC, una partida | ✅ 16/12 (Deathmatch de 4 min; falta verla terminar por tiempo o puntos) |
 | Observador | Entra desde la lista de salas, mira la partida y vuelve a la sala al terminar (esto último, falta verlo jugando) | 🟡 |
 | Reglas de sala en el título ([SE], [R10-30]) | Sala con etiqueta y una cuenta fuera de rango | 🟡 |
 | Mensajería: conectar, agregar, chat privado, borrar | 2 cuentas | 🟡 (arreglada el 15/12; prueba automática ✅, falta verla en el juego) |
