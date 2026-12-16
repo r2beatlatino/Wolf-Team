@@ -67,6 +67,17 @@ async def main():
     await A.send(msg(0x16,0x34,bytes.fromhex('0100000100000100070c000000000000'))); await A.rd(0.3); await B.rd(0.3)
     ra=await A.rd(6.8); rb=await B.rd(0.3)
     check('tiempo acabado 1 a 0: termina solo', get(ra,0x16,0x27)==[ll.make_end_body(0,1)] and get(rb,0x16,0x27)==[ll.make_end_body(0,1)], ops(ra))
+    # 4) tirarse: el punto es del equipo contrario (regla contada por el usuario, 15/12) y tambien cierra la partida
+    await A.send(msg(0x16,0x32,bytes(16))); await B.send(msg(0x16,0x32,bytes(16))); await A.rd(); await B.rd(); await A.rd(10.8); await B.rd(0.3)
+    await jugar()
+    seA, seB = bytes(16), bytes([1,1])+bytes(14)
+    await B.send(msg(0x16,0x34,seB)); rb=await B.rd(0.3); ra=await A.rd(0.3)
+    check('B se tira: 1 a 0 para A, a los dos', get(ra,0x16,0x35)==get(rb,0x16,0x35)==[ll.make_score_body(1,0,1,1)], ops(ra))
+    await A.send(msg(0x16,0x34,seA)); ra=await A.rd(0.3); await B.rd(0.3)
+    check('A se tira: 1 a 1', get(ra,0x16,0x35)==[ll.make_score_body(1,1,0,0)], ops(ra))
+    for _ in range(2):
+        await A.send(msg(0x16,0x34,seA)); ra=await A.rd(0.3); rb=await B.rd(0.3)
+    check('A se tira dos veces mas: 1 a 3 y termina', get(ra,0x16,0x27)==get(rb,0x16,0x27)==[ll.make_end_body(1,3)], ops(ra))
     print('RESULTADO:', f'OK - fin de partida ({sum(res)}/{len(res)})' if all(res) else f'revisar ({sum(res)}/{len(res)})')
     for c in (A,B): c.w.close()
     srv.close(); await srv.wait_closed()

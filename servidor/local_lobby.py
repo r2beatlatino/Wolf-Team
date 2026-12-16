@@ -667,6 +667,35 @@ def room_cfg_bytes(rc, cantidad):
     return (rc['pw'] + r[0:6] + b'\x05' + bytes(5) + rc['tiempo'] + r[9:16] + bytes(4)
             + bytes([cantidad & 0xff]) + bytes(5))
 
+def _lu(t):
+    u = t.encode('utf-16-le')
+    return bytes([len(u)]) + u
+
+def _relleno16(b):
+    return b + bytes(-len(b) % 16)
+
+def make_invitables_body(jugs):
+    """15/23: 00 [cantidad] + por jugador [rango][id u32][Lu nick][7 ceros] (real DESTRUCCION 23:10:07)."""
+    jugs = jugs[:10]
+    return _relleno16(bytes([0, len(jugs)]) + b''.join(
+        bytes([_nivel(nm)]) + pid + bytes(2) + _lu(_visible(nm)) + bytes(7) for nm, pid in jugs))
+
+def parse_invitacion(b):
+    """15/24: [n][Lu nick x n][Lu mensaje][sala u16][modo u32][mapa u16] -> (nicks, del mensaje en adelante).
+    Ese resto llega IGUAL al invitado en el 15/27."""
+    nicks, p = [], 1
+    for _ in range(b[0] if b else 0):
+        if p >= len(b) or p + 1 + b[p] > len(b):
+            return [], b''
+        nicks.append(b[p + 1:p + 1 + b[p]].decode('utf-16-le', 'ignore')); p += 1 + b[p]
+    fin = p + 1 + b[p] + 8 if p < len(b) else 0
+    return (nicks, b[p:fin]) if fin and fin <= len(b) else ([], b'')
+
+def tipo_de_entrada(b):
+    """16/06: [sala u16][Lu clave][tipo]. Tipo 2 = observador. La clave corre el tipo de lugar."""
+    p = 3 + b[2] if b and len(b) > 2 else 0
+    return b[p] if 0 < p < len(b) else 0
+
 def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None, jugando=False):
     """GENERA el estado de una sala (b2=16 b1=05) con los jugadores REALES, en orden de
     numero de jugador. Cabecera: `00 [estado 01=esperando] [nro del MASTER] [nro de SALA] 00`.
@@ -1551,6 +1580,27 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         push(0x00, 0x14, 0x4d, make_room_weapons_body(True))
                         continue
 
+                    if op == (0x15, 0x22):                     # INVITAR: a quien se puede (real DESTRUCCION 23:10:07)
+                        libres = [(nm, pid) for nm, pid in conectados() if nm != user['name']
+                                  and not any(nm in r.get('members', {}).values() for r in rooms.values())]
+                        push(0x00, 0x15, 0x23, make_invitables_body(libres))
+                        emit({'t': time.time(), 'ev': 'invitables', 'cid': cid, 'n': len(libres)})
+                        continue
+
+                    if op == (0x15, 0x24):                     # INVITAR a los elegidos (real 23:10:09)
+                        nicks, resto = parse_invitacion(cuerpo(wire) or b'')
+                        for nick in nicks:
+                            destino = next((c for c in sorted(conns, reverse=True)
+                                            if (conns[c].get('user') or {}).get('name')
+                                            and _visible(conns[c]['user']['name']) == nick), None)
+                            if destino is None or destino == cid or conns[destino]['user'].get('room'):
+                                continue                       # ya no esta, o entro a una sala
+                            push(0x00, 0x15, 0x25, _relleno16(b'\0' + _lu(nick)))
+                            conns[destino]['push'](0x00, 0x15, 0x27,
+                                                   _relleno16(b'\0' + _lu(_visible(user['name'])) + resto))
+                            emit({'t': time.time(), 'ev': 'invitacion', 'cid': cid, 'a': destino})
+                        continue
+
                     if op == (0x16, 0x06):                     # UNIRSE (byte 0 = numero de sala)
                         body = cuerpo(wire)
                         want = body[0] if body else None
@@ -1566,7 +1616,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             quitar_de_sala(cid)
                         tit, rm = target
                         rm['members'][cid] = user['name']
-                        if len(body) > 3 and body[3] == 2:        # entra como OBSERVADOR (real 15:49:15)
+                        if tipo_de_entrada(body) == 2:            # entra como OBSERVADOR (real 15:49:15)
                             hacer_observador(rm, cid)
                         asignar_idx(rm, cid); asignar_slot(rm, cid)
                         user['room'] = tit
@@ -1802,6 +1852,10 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         sc = rm.setdefault('score', {1: 0, 2: 0})
                         if not rm.get('por_rondas') and not propia and team:
                             sc[team] = sc.get(team, 0) + 1 + (b[2] if len(b) > 2 and b[2] in (0, 1) else 0)
+                        elif modo_sala(rm.get('rc')) == 'deathmatch' and propia and vteam in (1, 2) and not es_obs(rm, vc):
+                            # Tirarse o matarse solo: el punto es del equipo contrario. Regla contada por el usuario
+                            # (15/12); no hay ninguna grabada en Deathmatch. Nadie suma la baja, solo la muerte.
+                            sc[3 - vteam] = sc.get(3 - vteam, 0) + 1
                         marcador = lambda: a_todos(rm, 0x16, 0x35, make_score_body(sc.get(1, 0), sc.get(2, 0), n_mata, n_muere))
                         part = rm.get('part') or {}
                         if not rm.get('terminada'):
