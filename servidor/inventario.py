@@ -934,6 +934,8 @@ def h_caja_confirmar(ctx, body):                   # 14/24 -> 14/25 + aviso
         msgs = []
     for b2, b1, b in msgs:
         ctx.push(b2, b1, b)
+    if msgs:
+        _aviso(ctx, _con_lock(ctx, lambda con, nombre: retos.resumen(con, nombre, 'caja')) or 'Retos: Abrir cajas cumplido')
 
 
 def h_estado_caja(ctx, body):                      # 14/82

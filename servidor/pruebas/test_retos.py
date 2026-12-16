@@ -39,6 +39,7 @@ real33 = bytes.fromhex('00bea20d0000000000ec040000404b4c003d63020000000000000000
 chk(retos.en_resultado(con, N, real33[:45].ljust(48, b'\0'))[:52] == real33[:52], '16/33 lleva el reto como el grabado')
 chk(retos.en_resultado(con, 'CuentaB02', bytes(48)) == bytes(48), 'quien no tiene retos recibe el 16/33 de siempre')
 
+chk(retos.resumen(con, N) == 'Retos: Headshot 0/100' and retos.resumen(con, 'CuentaB02') == '', 'aviso con el progreso')
 g = gold(); desafiar(1001)
 chk(gold() == g, 'pedir uno ya activo no cobra otra vez')
 b = desafiar(1004)
@@ -50,6 +51,7 @@ chk(desafiar(1002)[:3] == b'\xfa' + struct.pack('<H', 12101) and gold() == g - 1
 ms = retos.sumar(con, N, 'headshot')
 chk([m[:2] for m in ms] == [(0x16, 0x99)] and ms[0][2][:10] == bytes([0, 0, 0, 3]) + struct.pack('<HI', 1001, 1),
     'un headshot: 16/99 con el progreso 1')
+chk(retos.resumen(con, N, 'headshot') == 'Retos: Headshot 1/100' and 'Plantar bomba 0/50' in retos.resumen(con, N), 'el aviso avanza')
 chk(retos.sumar(con, 'CuentaB02', 'headshot') == [], 'a quien no tiene retos no se le manda nada')
 w = wc(); ms = retos.sumar(con, N, 'headshot', 99)
 chk([m[:2] for m in ms] == [(0x16, 0x99), (0x14, 0x5f)] and ms[0][2][3] == 2, 'al llegar a 100 sale de los activos')

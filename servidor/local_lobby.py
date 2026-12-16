@@ -951,13 +951,20 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         except Exception as e:
             emit({'t': time.time(), 'ev': 'reto_ERROR', 'error': repr(e)})
 
+    retos_avisado = {}
+
     def resultado33(nombre, *a, **k):
         """16/33 de la cuenta (cuentas_db.make_result33) con el progreso de sus retos."""
         body = cuentas_db.make_result33(*a, **k)
         if _retos is None:
             return body
         with db._lock:
-            return _retos.en_resultado(db.db, nombre, body)
+            texto = _retos.resumen(db.db, nombre)
+            body = _retos.en_resultado(db.db, nombre, body)
+        if texto and time.time() - retos_avisado.get(nombre, 0) > 20:     # el 16/33 puede ir dos veces por partida
+            retos_avisado[nombre] = time.time()
+            asyncio.get_event_loop().call_later(3, push_a_nombre, nombre, 0x13, 0x0f, make_system_notice(texto))
+        return body
 
     def push_a_nombre(nombre, b2, b1, body):
         for _c, cn in sorted(conns.items(), reverse=True):     # la conexion mas reciente

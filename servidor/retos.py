@@ -88,6 +88,16 @@ def _progreso(filas):
     return bytes([len(filas)]) + b''.join(struct.pack('<HI', f['id'], f['progreso']) for f in filas)
 
 
+NOMBRES = {'headshot': 'Headshot', 'bomba': 'Plantar bomba', 'caja': 'Abrir cajas'}
+
+
+def resumen(con, nombre, tipo=None):
+    """'Retos: Headshot 12/100 | Abrir cajas 3/10' ('' si no hay). El juego solo lo muestra en su ventana de RETOS."""
+    filas = [(RETOS[f['id']], f['progreso']) for f in _activos(con, nombre) if f['id'] in RETOS]
+    t = [f"{NOMBRES[r['tipo']]} {p}/{r['meta']}" for r, p in filas if r['tipo'] in NOMBRES and tipo in (None, r['tipo'])]
+    return 'Retos: ' + ' | '.join(t) if t else ''
+
+
 def en_resultado(con, nombre, body):
     """16/33 con el progreso de los retos activos al final (byte 45), como el real."""
     filas = _activos(con, nombre)
@@ -117,7 +127,7 @@ def desafiar(con, nombre, ids):
         con.execute('INSERT INTO retos (nombre, id, activo) VALUES (?,?,1) '
                     'ON CONFLICT(nombre, id) DO UPDATE SET activo=1, progreso=0', (nombre, i))
     con.commit()
-    return cuerpo_aceptados(inventario.monedas(con, nombre)['gp'], [(i, 0) for i in nuevos]), None
+    return cuerpo_aceptados(inventario.monedas(con, nombre)['gp'], [(i, 0) for i in nuevos]), resumen(con, nombre) or None
 
 
 def sumar(con, nombre, tipo, n=1):
