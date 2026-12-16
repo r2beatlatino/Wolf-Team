@@ -143,10 +143,26 @@ def body_1a03(filas, pestana=0, pagina=0, ahora=None):
     return cuerpo16(out)
 
 
+CAMBIO_PARTE = 0.10       # NUESTRO (el real: DESCONOCIDO): CAMBIAR paga en WC el 10 % del precio de la tienda
+
+
+def valor_cambio(r):
+    """WC que da CAMBIAR por este regalo. 0 = el juego apaga el boton (el unico 1a/05 real, 0x2f2e, trae 0 y 0).
+    Sin estos dos numeros el juego leia lo que hubiera en memoria y encendia el boton al azar (15/12)."""
+    if inventario is None or not hasattr(inventario, 'catalogo'):
+        return 0
+    ops = (inventario.catalogo()['articulos'].get(r['item_code']) or {}).get('opciones') or []
+    if not ops:
+        return 0
+    op = next((o for o in ops if o[2] == r['dias_item']), ops[-1])
+    return int(op[1] * CAMBIO_PARTE)
+
+
 def body_1a05(r):
     out = bytes([0, 0]) + struct.pack('<IHH', r['gift_id'], r['item_code'], r['dias_item'] & 0xFFFF) \
           + bytes([r['cantidad'] & 0xFF]) + _s16(r['remitente']) \
-          + _sa(time.strftime('%Y%m%d', time.localtime(r['creado_en']))) + _s16(r['mensaje']) + bytes(1)
+          + _sa(time.strftime('%Y%m%d', time.localtime(r['creado_en']))) + _s16(r['mensaje']) + bytes(1) \
+          + struct.pack('<II', valor_cambio(r), 0)
     return cuerpo16(out)
 
 
@@ -322,6 +338,21 @@ def h_desechar(ctx, body):           # 1a/22 [n][n x id u32] -> sin respuesta di
     _log(ctx, f'desechados {k}/{len(gids)} regalos')
 
 
+def h_cambiar(ctx, body):            # 1a/10 [id u32] -> 1a/11 [0][WC ganado u32][Gold ganado u32] (leido del cliente)
+    gid = struct.unpack_from('<I', body)[0] if len(body) >= 4 else 0
+    with ctx.lock:
+        r = _regalo(ctx.con, ctx.nombre, gid)
+        wc = valor_cambio(r) if r else 0
+        if wc:
+            ctx.con.execute("UPDATE regalos SET estado='cambiado', aceptado_en=? WHERE gift_id=?", (time.time(), gid))
+            inventario._sumar(ctx.con, ctx.nombre, 'millaje', wc)
+            ctx.con.commit()
+    ctx.push(0x1a, 0x11, cuerpo16(struct.pack('<BII', 0, wc, 0)))     # el cliente pide despues el saldo (14/1c)
+    if not wc and ctx.aviso:
+        ctx.aviso('Este regalo no se puede cambiar.')
+    _log(ctx, f'cambiado regalo {gid} por {wc} WC')
+
+
 AYUDA = ('Regalos: !reclamar (todos), !reclamar 1 3 (solo esos), !desechar 2 (tira ese). '
          'El numero es el lugar en la caja: de izquierda a derecha y de arriba abajo.')
 
@@ -361,6 +392,7 @@ OPS = {
     (0x1a, 0x0a): h_comprobar_nombre,
     (0x1a, 0x00): h_enviar,
     (0x1a, 0x22): h_desechar,
+    (0x1a, 0x10): h_cambiar,
 }
 
 

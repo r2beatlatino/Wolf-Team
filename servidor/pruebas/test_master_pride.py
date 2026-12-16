@@ -56,6 +56,14 @@ async def main():
           and bool(get(r, 0x13, 0x0f)), ops(r))
     await A.send(pedido); r = await A.rd()
     check('el MASTER si la registra', marca() == '803803427906' and get(r, 0x14, 0x87) == [bytes(16)], ops(r))
+    # la ficha que ve otro jugador (13/24 -> 13/25): nombre, marca e intro del pride, sin el aviso interno
+    con.execute("UPDATE prides SET intro='hola', aviso='solo miembros' WHERE id=?", (pid,)); con.commit()
+    await B.send(msg(0x13, 0x24, pad(La(NA) + Lu(NICK)))); r = await B.rd()
+    f = (get(r, 0x13, 0x25) or [b''])[0]
+    check('13/25: la ficha de otro trae su pride, marca e intro', f[2 + f[1] + 72:].startswith(
+        cab + bytes(4) + b'\x02' + La('803803427906') + bytes(3) + Lu('hola') + bytes.fromhex('0008')), f.hex())
+    check('13/25: sin el aviso interno', 'solo miembros'.encode('utf-16-le') not in f and bool(f))
+    con.execute("UPDATE prides SET intro='', aviso='' WHERE id=?", (pid,)); con.commit()
     for quien, login, estado in (('MASTER', loginA, '0008'), ('miembro', loginB, '0800')):
         (A if quien == 'MASTER' else B).w.close(); await asyncio.sleep(.5); X, rx = await cli(login)
         p = (get(rx, 0x13, 0x35) or [b''])[0]

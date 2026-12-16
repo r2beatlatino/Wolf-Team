@@ -1,6 +1,6 @@
 """Pruebas de regalos.py con base temporal y Ctx falso. Si inventario.py no existe se usa un doble
 con la API acordada (agregar, empujar_cambios, monedas)."""
-import os, sys, tempfile, threading, sqlite3, types, time, pickle
+import os, struct, sys, tempfile, threading, sqlite3, types, time, pickle
 from datetime import datetime
 
 WV = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
@@ -127,6 +127,24 @@ P, outP = nuevo_ctx('Pagina')
 regalos.OPS[(0x1a, 0x02)](P, bytes.fromhex('000c00' + '00' * 13)); h0 = outP[-1][2][:7]
 regalos.OPS[(0x1a, 0x02)](P, bytes.fromhex('000c01' + '00' * 13)); h1 = outP[-1][2][:7]
 chk(h0 == bytes([0, 0, 0, 2, 14, 0, 12]) and h1 == bytes([0, 0, 1, 2, 14, 0, 2]), f'paginacion 12+2 ({h0.hex()} / {h1.hex()})')
+# ---------- CAMBIAR (1a/10 -> 1a/11)
+SUMAS = []
+stub.catalogo = lambda: {'articulos': {0x4654: {'opciones': [[1, 600, 1], [1, 1800, 7], [1, 3600, 30]]}}}
+stub._sumar = lambda con, nombre, moneda, monto: SUMAS.append((nombre, moneda, monto))
+g1 = regalos.crear_regalo(con, 'Cambia', 0x4654); g2 = regalos.crear_regalo(con, 'Cambia', 0x2f2e)
+X, outX = nuevo_ctx('Cambia')
+def cola(g):
+    regalos.OPS[(0x1a, 0x04)](X, struct.pack('<I', g) + bytes(12)); b = outX[-1][2]; i = 11
+    for _ in range(3): i += 1 + b[i]
+    return struct.unpack_from('<II', b, i + 1)
+dias = con.execute('SELECT dias_item FROM regalos WHERE gift_id=?', (g1,)).fetchone()[0]
+vale = {1: 60, 7: 180}.get(dias, 360)
+chk(cola(g1) == (vale, 0) and cola(g2) == (0, 0), f'el detalle dice cuanto WC vale ({cola(g1)}) y 0 si no se puede cambiar')
+regalos.OPS[(0x1a, 0x10)](X, struct.pack('<I', g1) + bytes(12))
+chk((0x1a, 0x11, struct.pack('<BII', 0, vale, 0).ljust(16, b'\0')) in outX and SUMAS == [('Cambia', 'millaje', vale)], 'CAMBIAR contesta y suma el WC')
+regalos.OPS[(0x1a, 0x10)](X, struct.pack('<I', g1) + bytes(12)); regalos.OPS[(0x1a, 0x10)](X, struct.pack('<I', g2) + bytes(12))
+chk(len(SUMAS) == 1 and [r['gift_id'] for r in regalos.pendientes(con, 'Cambia')] == [g2], 'no se cobra dos veces ni se pierde el que no vale nada')
+del stub.catalogo
 N, outN = nuevo_ctx('Nuevo1')
 regalos.al_login(N); regalos.al_login(N)
 regalos.OPS[(0x1a, 0x0e)](N, b'')

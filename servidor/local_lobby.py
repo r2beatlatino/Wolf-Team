@@ -1128,6 +1128,12 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         _MATCH_RES1B, ro['despues'], ro['puntos'], ro['duracion']))
                     p(0x00, 0x16, 0x33, cuentas_db.make_result33(
                         ro['despues'], ro['exp'], ro['puntos'], ro['duracion'], final=True))
+                elif rm['members'][oc]:
+                    # Observador: SUS datos de siempre. La plantilla grabada trae nivel 61 y el juego
+                    # le mostraba un ascenso a 5 estrellas (15/12).
+                    c0 = db.cuenta(rm['members'][oc])
+                    p(0x00, 0x16, 0x1b, cuentas_db.make_result1b(_MATCH_RES1B, c0, 0, 0))
+                    p(0x00, 0x16, 0x33, cuentas_db.make_result33(c0, final=True))
                 else:
                     p(0x00, 0x16, 0x1b, _MATCH_RES1B)
                     p(0x00, 0x16, 0x33, _MATCH_RES33_FIN)
@@ -1595,7 +1601,12 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                         if _uim is not None:                   # pueden pedirlo por el apodo nuevo
                             with db._lock:
                                 quien = _uim.cuenta_de(db.db, quien)
-                        push(0x00, 0x13, 0x25, cuentas_db.make_other_profile_body(_visible(quien), db.ver(quien)))
+                        ficha = cuentas_db.make_other_profile_body(_visible(quien), db.ver(quien))
+                        pr = next((m for m in MODULOS if m.__name__ == 'pride'), None)
+                        if pr is not None:
+                            with db._lock:
+                                ficha = pr.otro_con_pride(db.db, quien, ficha)
+                        push(0x00, 0x13, 0x25, ficha)
                         emit({'t': time.time(), 'ev': 'ver_perfil', 'cid': cid, 'de': quien})
                         continue
 
@@ -2037,7 +2048,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             c0 = dict(r['despues'], experiencia=r['antes']['experiencia'])
                             push(0x00, 0x16, 0x33, cuentas_db.make_result33(c0))
                         else:
-                            push(0x00, 0x16, 0x33, _MATCH_RES33)
+                            push(0x00, 0x16, 0x33, cuentas_db.make_result33(db.cuenta(user['name']))
+                                 if user['name'] else _MATCH_RES33)
                         programar_volver(rm)                   # una sola vez por sala (cada juego manda 16/32)
                         emit({'t': time.time(), 'ev': 'partida_fin', 'cid': cid})
                         continue

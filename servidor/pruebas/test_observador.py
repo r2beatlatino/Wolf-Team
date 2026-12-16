@@ -106,6 +106,9 @@ async def main():
     ro = await O.rd(11)
     chk(len(get(ro, 0x16, 0x1b)) == 1, 'a los 10 s el observador recibe la vuelta a la sala (16/1b), sin pedirla',
         [f'{x[0]:02x}/{x[1]:02x}' for x in ro])
+    r1b = get(ro, 0x16, 0x1b)[0]; niv = ll.db.cuenta('CuentaB02')['nivel'] if hasattr(ll, 'db') else None
+    r33 = get(ro, 0x16, 0x33)[0]
+    chk(r1b[2 + 18] == r33[2 + 17] != 61, 'y trae SU nivel, no el 61 de la grabacion (salia un ascenso falso)', (r1b[:24].hex(), r33[:22].hex(), niv))
     for c in (A, B, O):
         c.w.close()
     srv.close(); await srv.wait_closed()

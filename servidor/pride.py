@@ -267,8 +267,24 @@ def perfil_con_pride(con, cuenta, body):
     p = _pride_de(con, cuenta)
     if not p:
         return body
-    n = 2 + body[1]
-    # Como lo lee el juego (cshell+0x21bff5): [u32][u8 miembros][La marca][u16][Lu intro][Lu ?][estado][rango].
+    return _pad(body[:2 + body[1] + PERFIL_FIN_NOMBRE] + _bloque_pride(con, p, cuenta, p['aviso']))
+
+
+OTRO_FIN_NOMBRE = 72              # 13/25: el pride empieza 72 bytes despues del nombre
+
+
+def otro_con_pride(con, cuenta, body):
+    """13/25 (ver a otro jugador) con su pride (VERIFICADO con 3 fichas reales). Antes iba siempre sin pride (15/12).
+    El aviso interno no se le manda a los de fuera: en el real va vacio."""
+    p = _pride_de(con, cuenta)
+    if not p:
+        return body
+    return _pad(body[:2 + body[1] + OTRO_FIN_NOMBRE] + _bloque_pride(con, p, cuenta, '') + bytes(18))
+
+
+def _bloque_pride(con, p, cuenta, aviso):
+    # Como lo lee el juego (cshell+0x21bff5): [u32][u8 miembros][La marca][u16][Lu aviso][Lu intro][estado][rango].
+    # La intro es la segunda: en la ficha real es el mismo texto que en 17/07.
     # Estado: 0 = soy el MASTER, 8 = no lo soy (al ceder el mando, 17/21 pasa de uno a otro: cshell+0x24d3dc); de 10
     # para arriba se esta cerrando y sigue [La fecha]. Al miembro normal se le mandaba 0: se creia MASTER y le dejaba
     # registrar la marca (15/12).
@@ -277,10 +293,9 @@ def perfil_con_pride(con, cuenta, body):
         estado = bytes([max(10, ESPERA_DISOLUCION // 60)]) + La(p.get('disol_fecha') or '')
     else:
         estado = bytes([0 if yo else 8])
-    cola = (bytes(4) + bytes([len(_miembros(con, p['id'])) & 0xff]) + La(p['marca']) + bytes(2) + Lu(p['intro']) + Lu('')
+    cola = (bytes(4) + bytes([len(_miembros(con, p['id'])) & 0xff]) + La(p['marca']) + bytes(2) + Lu(aviso or '') + Lu(p['intro'])
             + estado + bytes([8 if yo else 0]))      # VERIFICADO sin marca ni intro: MASTER 00 08, SUB-MASTER 08 00
-    return _pad(body[:n + PERFIL_FIN_NOMBRE] + struct.pack('<I', p['id']) + Lu(p['nombre'])
-                + Lu(_nick(con, p['lider'])) + cola)
+    return struct.pack('<I', p['id']) + Lu(p['nombre']) + Lu(_nick(con, p['lider'])) + cola
 
 # [u32 a][u32 b] de los registros: DESCONOCIDO. Visto (0,1) en el MASTER y casi siempre (1,0) en el resto
 # (CuentaA01 tuvo (0,1) tambien como miembro/solicitante). Usamos MASTER (0,1), resto (1,0).
