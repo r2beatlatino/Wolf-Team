@@ -27,6 +27,19 @@ static void mensajes(DWORD ms)
     } while (GetTickCount() - t < ms);
 }
 
+/* El movimiento como lo lee el juego: sumando lo que entrega GetDeviceData. */
+static void movido(IDirectInputDevice8W *r, LONG *x, LONG *y)
+{
+    DIDEVICEOBJECTDATA d[64];
+    DWORD n = 64, i;
+    *x = *y = 0;
+    if (FAILED(IDirectInputDevice8_GetDeviceData(r, sizeof d[0], d, &n, 0))) return;
+    for (i = 0; i < n; i++) {
+        if (d[i].dwOfs == DIMOFS_X) *x += (LONG)d[i].dwData;
+        if (d[i].dwOfs == DIMOFS_Y) *y += (LONG)d[i].dwData;
+    }
+}
+
 int main(void)
 {
     WNDCLASSW c = {0};
@@ -62,20 +75,24 @@ int main(void)
     if (!di || FAILED(IDirectInput8_CreateDevice(di, &GUID_SysMouse, &raton, NULL))) { printf("sin raton\n"); return 2; }
     IDirectInputDevice8_SetDataFormat(raton, &c_dfDIMouse);
     IDirectInputDevice8_SetCooperativeLevel(raton, w, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE);
+    {
+        DIPROPDWORD cola = {{sizeof cola, sizeof(DIPROPHEADER), 0, DIPH_DEVICE}, 64};
+        IDirectInputDevice8_SetProperty(raton, DIPROP_BUFFERSIZE, &cola.diph);
+    }
     printf("tomar el raton: %08lx\n", IDirectInputDevice8_Acquire(raton));
     mensajes(400);
     GetCursorPos(&p);
     printf("puntero, segun el juego: %ld,%ld\n", p.x, p.y);
-    IDirectInputDevice8_GetDeviceState(raton, sizeof e, &e);
+    movido(raton, &e.lX, &e.lY);
     for (i = 0; i < 10; i++) {
         INPUT in = {0};
         int paso = i & 1 ? -3 : 3;
         in.type = INPUT_MOUSE; in.mi.dx = paso; in.mi.dy = paso; in.mi.dwFlags = MOUSEEVENTF_MOVE;
         SendInput(1, &in, sizeof in);
         mensajes(30);
-        IDirectInputDevice8_GetDeviceState(raton, sizeof e, &e);
+        movido(raton, &e.lX, &e.lY);
         printf("movi %+d,%+d -> la mira recibe %+ld,%+ld\n", paso, paso, e.lX, e.lY);
-        if (labs(e.lX) > 12 || labs(e.lY) > 12 || e.lX * paso < 0 || e.lY * paso < 0) mal++;
+        if (labs(e.lX) > 12 || labs(e.lY) > 12 || !e.lX || !e.lY || e.lX * paso < 0 || e.lY * paso < 0) mal++;
     }
     IDirectInputDevice8_Unacquire(raton);
 
@@ -92,6 +109,18 @@ int main(void)
     if (a != DI_OK || b != DI_OK || e.lX || e.lY) mal++;
     if (SUCCEEDED(IDirectInputDevice8_GetDeviceData(detras, sizeof dat[0], dat, &n, 0))) {
         printf("recibe movimientos estando detras\n"); mal++;
+    }
+    /* Mover el raton mientras el juego lo prepara: un movimiento inicial negativo, leido sin signo, era +4294967296. */
+    IDirectInputDevice8_Unacquire(raton);
+    IDirectInputDevice8_Acquire(raton);
+    for (i = 0; i < 2; i++) {
+        INPUT in = {0};
+        in.type = INPUT_MOUSE; in.mi.dx = i ? 5 : -5; in.mi.dy = i ? 5 : -5; in.mi.dwFlags = MOUSEEVENTF_MOVE;
+        SendInput(1, &in, sizeof in);
+        mensajes(30);
+        b = IDirectInputDevice8_GetDeviceState(raton, sizeof e, &e);
+        printf("movimiento inicial %+d: estado %08lx, ejes %ld,%ld\n", i ? 5 : -5, b, e.lX, e.lY);
+        if (b != DI_OK || e.lX || e.lY) mal++;
     }
     DestroyWindow(w);
     printf("RESULTADO: %s\n", mal ? "MAL - la mira se mueve sola" : "OK - la mira");

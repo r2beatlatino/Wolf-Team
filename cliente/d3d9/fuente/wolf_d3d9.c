@@ -333,8 +333,14 @@ static int enganchar_stub(HMODULE mod, const char *nombre, void *nuestra, void *
  * Medido 15/12 con 4 ventanas: cuando el juego prepara el raton con su ventana DETRAS, Acquire da "otra ventana lo
  * tiene" y el juego sale sin leer el estado inicial; cada eje queda en 2147483648 (el "sin minimo" de DirectInput) y
  * al volver el foco ese numero se suma a la mira: miraba al piso o giraba sola. En ese caso se le dice que si y se
- * le da un estado en cero. Los movimientos (GetDeviceData) no se tocan: sin el foco siguen sin llegar. */
+ * le da un estado en cero. Los movimientos (GetDeviceData) no se tocan: sin el foco siguen sin llegar.
+ * Dos caminos mas, vistos en el codigo del juego esa misma noche (dos ventanas mirando al piso con lo anterior puesto):
+ *  - un movimiento inicial NEGATIVO lo lee sin signo y le suma 4294967296 (Wolfteam.bin+0x208e97). Pasa si se mueve
+ *    el raton mientras carga el mapa. El movimiento inicial no sirve para nada: se entrega en cero.
+ *  - si el foco llega o se va entre Acquire y GetDeviceState, la lectura falla y queda 2147483648. */
 #define SIN_EL_FOCO ((HRESULT)0x80070005L)              /* DIERR_OTHERAPPHASPRIO */
+#define PERDIDO ((HRESULT)0x8007001EL)                  /* DIERR_INPUTLOST */
+#define NO_TOMADO ((HRESULT)0x8007000CL)                /* DIERR_NOTACQUIRED */
 typedef HRESULT(WINAPI *TOMAR)(void *);
 typedef HRESULT(WINAPI *ESTADO)(void *, DWORD, void *);
 static TOMAR r_tomar[2];                                /* 0 = version A, 1 = version W */
@@ -344,10 +350,36 @@ static HRESULT tomar(int v, void *d)
     HRESULT hr = r_tomar[v](d);
     return hr == SIN_EL_FOCO ? S_OK : hr;
 }
+static int es_raton(void *d)
+{
+    typedef HRESULT(WINAPI * INFO)(void *, DWORD *);
+    DWORD c[11] = {sizeof c};                           /* DIDEVCAPS: tamano, flags, tipo, ... */
+    return SUCCEEDED(((INFO)(*(void ***)d)[3])(d, c)) && (c[2] & 0xFF) == 0x12;     /* DI8DEVTYPE_MOUSE */
+}
 static HRESULT estado(int v, void *d, DWORD n, void *p)
 {
     HRESULT hr = r_estado[v](d, n, p);
-    if (FAILED(hr) && p && r_tomar[v](d) == SIN_EL_FOCO) { memset(p, 0, n); return S_OK; }
+    if (!p) return hr;
+    if (hr == SIN_EL_FOCO || hr == PERDIDO || hr == NO_TOMADO) {
+        HRESULT t = r_tomar[v](d);
+        if (SUCCEEDED(t)) hr = r_estado[v](d, n, p);    /* el foco llego justo ahora */
+        if (FAILED(hr)) {
+            apuntar("mira: lectura inicial sin foco (%08lx), va en cero", (unsigned long)hr);
+            memset(p, 0, n);
+            return S_OK;
+        }
+    }
+    if (SUCCEEDED(hr) && es_raton(d)) {
+        /* el juego usa 4 bytes por eje o boton; los botones valen 0 o 0x80. Con el formato comun de DirectInput
+         * (16 o 20 bytes) los tres primeros son los ejes y el resto botones. */
+        LONG *e = (LONG *)p;
+        DWORD k, tope = (n == 16 || n == 20) ? 3 : n / 4;
+        for (k = 0; k < tope; k++)
+            if (e[k] && e[k] != 0x80) {
+                apuntar("mira: movimiento inicial %ld en el eje %lu, va en cero", e[k], k);
+                e[k] = 0;
+            }
+    }
     return hr;
 }
 static HRESULT WINAPI m_tomarA(void *d) { return tomar(0, d); }
