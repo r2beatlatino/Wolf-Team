@@ -222,6 +222,18 @@ class LocalServices:
             self.loop.call_soon_threadsafe(self.loop.stop)
 
 
+def sin_seleccion():
+    """Quita la "edicion rapida" de la consola: con un clic dentro, Windows congela el programa en su siguiente print
+    y el servidor dejaba de ver stop.request (16/12)."""
+    if os.name != 'nt':
+        return
+    import ctypes
+    k = ctypes.WinDLL('kernel32'); k.GetStdHandle.restype = ctypes.c_void_p
+    h = ctypes.c_void_p(k.GetStdHandle(-10)); modo = ctypes.c_uint32()
+    if k.GetConsoleMode(h, ctypes.byref(modo)):
+        k.SetConsoleMode(h, (modo.value & ~0x40) | 0x80)      # sin QUICK_EDIT; EXTENDED_FLAGS para que valga
+
+
 def count_connections(session_dir):
     """Cuenta conexiones entrantes vistas por los servicios locales (eventos connect/recv/challenge)."""
     total = 0
@@ -322,6 +334,7 @@ def main():
 
     services = None; proxy = None; game = None; current_host = args.host_first
     try:
+        sin_seleccion()
         # 2) Servicios locales en 0.0.0.0 (cubren 127.0.0.1 y la IP LAN a la vez).
         services = LocalServices(str(cap), session_dir, host='0.0.0.0')
         services.start()

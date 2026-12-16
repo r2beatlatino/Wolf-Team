@@ -436,6 +436,71 @@ def cable_con_ip(cable, ip):
     return out
 
 
+# ---- PUENTE DE PARTIDA: entre dos PC el camino directo fallaba (C114 a los 15-20 s de entrar a la sala, 16/12). El real
+# da a cada jugador una direccion de apoyo suya (149.34.50.94:397xx en las fichas); aqui igual: un puerto UDP por jugador,
+# y lo que llega a el se le reenvia desde el puerto de quien lo manda. Solo entre PC distintas.
+PUENTE_PUERTOS = range(39710, 39810)
+
+
+class Puente(asyncio.DatagramProtocol):
+    """Puerto de apoyo del jugador `cid`."""
+    def __init__(self, conns, cid, avisar):
+        self.conns, self.cid, self.avisar, self.vistos = conns, cid, avisar, set()
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def error_received(self, exc):       # Windows avisa asi de un puerto cerrado al otro lado: se sigue
+        pass
+
+    def datagram_received(self, data, addr):
+        de = next((c for c, k in self.conns.items() if udp_privada(k['user'].get('udp')) == addr[:2]), None)
+        otro = self.conns.get(de, {}).get('puente')
+        destino = udp_privada(self.conns.get(self.cid, {}).get('user', {}).get('udp'))
+        if (addr if de is None else de) not in self.vistos and len(self.vistos) < 50:
+            self.vistos.add(addr if de is None else de)
+            self.avisar({'t': time.time(), 'ev': 'puente' if otro and destino else 'puente_DESCONOCIDO',
+                         'de': de, 'a': self.cid, 'desde': f'{addr[0]}:{addr[1]}', 'bytes': len(data)})
+        if otro and destino and de != self.cid:
+            otro.transport.sendto(data, destino)
+
+
+async def abrir_puente(conns, cid, avisar, host='0.0.0.0'):
+    usados = {k['puente'].puerto for k in conns.values() if k.get('puente')}
+    for puerto in PUENTE_PUERTOS:
+        if puerto in usados:
+            continue
+        try:
+            _, p = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: Puente(conns, cid, avisar), local_addr=(host, puerto))
+        except OSError:
+            continue
+        p.puerto = puerto
+        return p
+    return None
+
+
+def udp_privada(hello):
+    """(ip, puerto) de casa que aviso el juego en 12/00, o None."""
+    if not hello or len(hello) < 12:
+        return None
+    return '.'.join(map(str, hello[6:10])), int.from_bytes(hello[10:12], 'big')
+
+
+def con_puente(body, conns, cid, ip):
+    """Cambia en las fichas la direccion de los jugadores de OTRA PC por su puerto de apoyo, para el que recibe (cid)."""
+    yo = conns.get(cid, {}).get('user', {}).get('udp')
+    if not yo:
+        return body
+    for c, k in list(conns.items()):
+        el = k['user'].get('udp')
+        if c == cid or not el or not k.get('puente') or el[6:10] == yo[6:10]:
+            continue
+        apoyo = (ip or yo[6:10]) + k['puente'].puerto.to_bytes(2, 'big')
+        body = bytes(body).replace(udp_field_from_hello(el), apoyo + apoyo)
+    return body
+
+
 def udp_field_from_hello(hello):
     """12 bytes de direccion UDP para la ficha, desde el 12/00 del cliente."""
     if not hello or len(hello) < 12:
@@ -1649,7 +1714,7 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                                 body = pr.perfil_con_podio(db.db, pr.perfil_con_pride(db.db, user['name'], body))
                         except Exception as e:
                             emit({'t': time.time(), 'ev': 'perfil_pride_ERROR', 'error': repr(e)})
-            body = con_ip(b2, b1, rewrite_pid(body, b2, b1, pid), ip)
+            body = con_puente(con_ip(b2, b1, rewrite_pid(body, b2, b1, pid), ip), conns, cid, ip)
             writer.write(t3.encrypt_message(b0, b1, b2, seq, body)); seq += 1
             if b2 == 0x16 and b1 == 0x01:          # y cuales de esas salas estan jugando (16/2b, como en vivo)
                 # (15/12) El aviso "jugando" solo les llegaba a los que ya estaban en el lobby cuando empezo
@@ -1664,7 +1729,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         def push(b0, b2, b1, body):   # empuje CRUDO; usable desde otra conexion
             nonlocal seq
             try:
-                writer.write(t3.encrypt_message(b0, b1, b2, seq, con_ip(b2, b1, body, ip))); seq += 1
+                writer.write(t3.encrypt_message(b0, b1, b2, seq,
+                                                con_puente(con_ip(b2, b1, body, ip), conns, cid, ip))); seq += 1
             except Exception:
                 pass
         def al_lobby():                          # listas que pide el juego al volver de una sala
@@ -1741,6 +1807,8 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                             hb = cuerpo(wire)
                             if len(hb) >= 12:
                                 user['udp'] = hb[:12]
+                                if not conns[cid].get('puente'):
+                                    conns[cid]['puente'] = await abrir_puente(conns, cid, emit, host)
                                 emit({'t': time.time(), 'ev': 'udp', 'cid': cid,
                                       'privada': f'{hb[6]}.{hb[7]}.{hb[8]}.{hb[9]}:{int.from_bytes(hb[10:12], "big")}'})
                 if en_grupos:
@@ -2335,7 +2403,9 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                 quitar_de_sala(cid)
             except Exception:
                 pass
-            conns.pop(cid, None)
+            puente = (conns.pop(cid, None) or {}).get('puente')
+            if puente:
+                puente.transport.close()
             emit({'t': time.time(), 'ev': 'cierre', 'cid': cid, 'respuestas': respuestas,
                   'user': user['name'], 'salas_totales': len(rooms)})
             try:

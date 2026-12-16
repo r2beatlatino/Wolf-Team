@@ -52,6 +52,45 @@ check('13/01 (UDP 39703) se queda como esta: aqui nadie contesta', any(ll.IP_VET
 check('principal, desde esta PC: la de siempre', any(ll.IP_VETERANO in x for x in de_aqui) and not any(IP in x for x in de_aqui))
 check('principal, desde otra PC: la de esta PC', any(IP in x for x in de_otra) and not any(ll.IP_VETERANO in x for x in de_otra))
 
+
+async def puente():
+    """Dos juegos en IP distintas (127.0.0.1 y 127.0.0.2) se hablan por el servidor; dos en la misma, directo."""
+    import socket
+    ll.ip_para = lambda w: bytes([127, 0, 0, 1])
+    g, ns, rmap, ros = ll.principal_responder_data(A1)
+    srv = await ll.principal_server(39805, g, ns, rmap, ros, os.path.join(WV, 'pruebas'), 'test_otra', host='127.0.0.1')
+    async def entra(login, ip):
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind((ip, 0)); u.setblocking(False)
+        dir_ = socket.inet_aton(ip) + u.getsockname()[1].to_bytes(2, 'big')
+        c = Cli(*await asyncio.open_connection('127.0.0.1', 39805)); await c.send(login); await c.rd()
+        await c.send(msg(0x12, 0x00, bytes(6) + dir_ + bytes(4))); await c.rd()
+        return c, u, dir_
+    A, ua, da = await entra(loginA, '127.0.0.1'); await A.send(createA); await A.rd()
+    B, ub, db_ = await entra(loginB, '127.0.0.2'); await B.send(poll); await B.rd()
+    await B.send(msg(0x16, 0x06, bytes([1]) + bytes(15))); rb = await B.rd(); ra = await A.rd()
+    st, i7 = get(rb, 0x16, 0x05)[0], get(ra, 0x16, 0x07)[0]
+    apoyo = lambda b: next((p for p in ll.PUENTE_PUERTOS if b.count((bytes([127, 0, 0, 1]) + p.to_bytes(2, 'big')) * 2)), None)
+    pA, pB = apoyo(st), apoyo(i7)
+    check('otra PC: cada uno recibe el puerto de apoyo del otro, y no su direccion', pA and pB and pA != pB
+          and da not in st and db_ not in i7 and st.count(db_) == 2, (pA, pB))
+    async def llega(u):
+        try: return await asyncio.wait_for(asyncio.get_running_loop().sock_recvfrom(u, 2048), 1)
+        except asyncio.TimeoutError: return None
+    ub.sendto(b'hola A', ('127.0.0.1', pA)); r1 = await llega(ua)
+    ua.sendto(b'hola B', ('127.0.0.1', pB)); r2 = await llega(ub)
+    check('puente: llega en los dos sentidos, desde el puerto de apoyo de quien habla',
+          r1 == (b'hola A', ('127.0.0.1', pB)) and r2 == (b'hola B', ('127.0.0.1', pA)), (r1, r2))
+    x = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); x.bind(('127.0.0.3', 0)); x.sendto(b'intruso', ('127.0.0.1', pA))
+    check('puente: lo de un desconocido no pasa', await llega(ua) is None)
+    for c in (A, B): c.w.close()
+    await asyncio.sleep(.3)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', pA))
+    check('puente: al salir se suelta el puerto', True); s.close()
+    for u in (ua, ub, x): u.close()
+    srv.close()
+
+asyncio.run(puente())
+
 # ---- jugar.py
 juego = tempfile.mkdtemp(); p = os.path.join(juego, jugar.SERVER_TXT); os.makedirs(os.path.dirname(p))
 original = b'[BrokerServer]\r\nIP = "149.34.50.94"\r\nPort = 39701\r\n\r\n[BuddyServer]\r\nIP = "149.34.50.94"\r\nPort = 39704\r\n'
