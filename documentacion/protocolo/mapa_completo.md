@@ -17,7 +17,7 @@ programar · ❌ ni grabado ni programado. Las reglas de cada modo: [modos_y_ran
 | Perfil propio y ajeno, récord (userinfopropertypage, theotherspropertypage, userrecord) | ✅ |
 | Menú del clic derecho sobre un jugador (usercontextmenu) | 🟡 parte (perfil, amigo, mensaje); falta revisar cada opción |
 | Invitar a sala (gameinvitewindow, gameinvitemessagebox) | ❌ |
-| Ranking general y personal (rankingpage, wolftotalrankingpage, wolfmyrankingbutton) | ❌ |
+| Ranking general y personal (rankingpage, wolftotalrankingpage, wolfmyrankingbutton) | 🟡 es una página web: la sirve `ranking_web.py` |
 | Eventos del día: lista y detalle (13/64 → 13/65, 13/6c → 13/6d), eventos.py + eventos.json | 🟡 programado (igual a la grabación); falta verlo en el juego y cómo se entrega el premio |
 | Botín de evento, promociones (looteventdlg, wolfpromotiondialog) | ❌ |
 | Cupones (wolfcouponsystem) | ➖ no aparece en el Veterano online (usuario, 21/11) |
@@ -41,7 +41,8 @@ programar · ❌ ni grabado ni programado. Las reglas de cada modo: [modos_y_ran
 | Logo: crear, comprar, menú (pridemark*) | ❌ |
 | Escudos / emblemas: desafío, delegar, tener (crest*) | ❌ |
 | Batallas, puntajes, gráficos de pride (pridebattle*, pridematch*, pridemoderate*) | ❌ |
-| Ladder de pride, torneo, cadena de prides, misiones (prideladder*, pridetournament*, pridechain*, pridemission) | ❌ |
+| Cadena de pride (pridechain*) | 🟡 17/48 y 17/46 leídos del cliente |
+| Ladder de pride, torneo, misiones (prideladder*, pridetournament*, pridemission) | ❌ |
 
 ## 5. Personaje e inventario
 | Qué | Estado |
@@ -84,7 +85,7 @@ programar · ❌ ni grabado ni programado. Las reglas de cada modo: [modos_y_ran
 | Espectador / observador (hudobserve, hudcontestobserver): entrar como observador, mirar la partida | 🟡 grabado (21/11 15:49) y programado; falta verlo en el juego |
 | Iniciar sin rival: 16/19 a3 + ab (no empieza) | 🟡 grabado y programado |
 | Opciones del juego (gameoption, *propertypage) | ✅ (son locales del cliente) |
-| Tutorial (hudtutorial*, tutorialresult) | ❌ |
+| Tutorial (hudtutorial*, tutorialresult) | ❌ el botón queda sin función en local (`WT_SIN_TUTORIAL`) |
 | Reglas propias de sala en el nombre: [SE] sin especiales, [R10-30] / [R20+] rango (reglas_sala.py) | 🟡 (falta la lista de especiales) |
 
 ## 8. Ladder, IA y otros

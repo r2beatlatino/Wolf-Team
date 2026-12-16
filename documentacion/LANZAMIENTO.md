@@ -60,7 +60,7 @@ tienen datos personales y no se pueden repartir, así que **cada uno de estos pe
 | 13/2a, 13/2c, 13/26, 13/08 | Al entrar al lobby | ❌ se copia de la grabación |
 | 15/20 | Al cambiar de pantalla (siempre ceros en lo grabado) | ❌ se copia de la grabación |
 | 16/00, 16/70, 16/ac | Lista de salas y canal | ❌ se copia de la grabación |
-| 16/0c (crear sala), 13/12, 14/50 | Crear sala y otros | ❌ se copia de la grabación |
+| 16/0c (crear sala), 13/12 | Crear sala y otros | ❌ se copia de la grabación |
 | 15/22 (invitar) y 16/08 (inicio rápido) | Contestados como el real | ✅ |
 | 16/78, 13/6e | Sin respuesta (el real tampoco aparece contestando 16/78) | ⬜ |
 | Broker (puerto 39701) | Primer paso del login | ❌ responde con lo grabado, en orden |
@@ -76,7 +76,8 @@ Hay que decidir qué es **imprescindible** para lanzar y qué puede venir despu�
 |---|---|---|---|
 | Invitar a sala | Sí | Programado y probado en el juego (15/12) | ✅ |
 | Votación para expulsar | Sí | Grabar | ❌ |
-| Ranking general y personal | Sí | Grabar | ❌ |
+| Ranking general y personal | Sí | Página local propia (`ranking_web.py`) | 🟡 probado aparte, falta verlo en el juego |
+| Ruleta navideña (14/50 a 14/61) | Sí | Leída del cliente; premios y precios reales, probabilidades nuestras (`ruleta.json`) | 🟡 probada aparte, falta verla en el juego |
 | Cacería de Wolf jugada (4 o más) | Sí (es uno de los 6 modos) | Grabar con 4 personas | ❌ |
 | Mochila y caja de suministros en partida | Revisar si se usa en el Veterano | Grabar | ❌ |
 | Mejorar arma y forja | Sí (existe en el Veterano) | Grabar | ❌ |

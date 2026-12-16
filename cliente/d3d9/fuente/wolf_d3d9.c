@@ -17,6 +17,10 @@
  *      dan entonces la posicion correcta. En user32 quedan SetCursorPos, ClipCursor, GetCursorInfo y los
  *      rectangulos de la ventana para el codigo que si pasa por ahi (CShell).
  *
+ *   4. La pagina de RANK (un Internet Explorer incrustado): la direccion del ranking real se cambia por WT_RANKING
+ *      (la del servidor local) y el cuadro se pone a la escala de la ventana; sin escalar tapaba la X de cerrar.
+ *   5. El boton TUTORIAL no hace nada (WT_SIN_TUTORIAL=1): un byte del juego en memoria, los archivos no se tocan.
+ *
  * Sin antitrampas, sin conexiones, sin hilos ni revisiones periodicas. Configuracion (la pone jugar.py en el
  * entorno de cada copia; si no, wolf_d3d9.ini junto al dll, seccion [Ventana]):
  *   WT_VENTANA=1  WT_ANCHO=800  WT_ALTO=600  WT_X=-1  WT_Y=-1 (-1 = centrada)  WT_MARCO=1  WT_SIEMPRE_ACTIVO=1
@@ -27,6 +31,7 @@
 #include <d3d9.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <oleauto.h>
 
 /* ------------------------------------------------------------------ el d3d9 de verdad y las exportaciones */
 static HMODULE g_yo, g_real;
@@ -72,6 +77,8 @@ static void apuntar(const char *fmt, ...)
 
 /* ------------------------------------------------------------------ configuracion */
 static struct { int ventana, ancho, alto, x, y, marco, siempre_activo; } cfg;
+static wchar_t g_ranking[512];         /* pagina local del ranking; vacia = la del juego */
+static int g_sin_tutorial;
 
 static int numero(const char *env, const wchar_t *clave, int defecto)
 {
@@ -92,6 +99,8 @@ static void leer_cfg(void)
     cfg.y = numero("WT_Y", L"Y", -1);
     cfg.marco = numero("WT_MARCO", L"Marco", 1);
     cfg.siempre_activo = numero("WT_SIEMPRE_ACTIVO", L"SiempreActivo", 1);
+    g_sin_tutorial = numero("WT_SIN_TUTORIAL", L"SinTutorial", 0);
+    if (GetEnvironmentVariableW(L"WT_RANKING", g_ranking, 512) >= 512) g_ranking[0] = 0;
 }
 
 /* ------------------------------------------------------------------ estado de la ventana */
@@ -249,11 +258,15 @@ static int enganchar(HMODULE u32, const char *nombre, void *nuestra, void **real
  * user32 (los ganchos de PeekMessage no veian ni un WM_MOUSEMOVE), asi que se escala un paso mas abajo, en
  * win32u, por donde pasa todo: el juego, y su ventana despues, ya reciben la posicion de la pantalla virtual. */
 typedef BOOL(WINAPI *NTCURSOR)(LPPOINT, DWORD);
+static int g_paginas;                   /* cuadros web abiertos dentro del juego */
 static NTCURSOR r_NtUserGetCursorPos;
 static BOOL WINAPI m_NtUserGetCursorPos(LPPOINT p, DWORD modo)
 {
     BOOL r = r_NtUserGetCursorPos(p, modo);
-    if (r && p && g_hwnd && g_cw && g_ch) a_virtual(p);
+    if (r && p && g_hwnd && g_cw && g_ch) {
+        HWND h = g_paginas ? WindowFromPoint(*p) : NULL;
+        if (!h || GetWindow(GetAncestor(h, GA_ROOT), GW_OWNER) != g_hwnd) a_virtual(p);    /* sobre una pagina web manda la posicion de verdad */
+    }
     return r;
 }
 typedef BOOL(WINAPI *NTPEEK)(LPMSG, HWND, UINT, UINT, UINT, UINT);
@@ -296,10 +309,50 @@ static void encerrar(void)
     if (!GetClipCursor(&act) || !EqualRect(&act, &c)) r_ClipCursor(&c);
 }
 
+/* El boton TUTORIAL: en la ventana del lobby, "cmp eax,52D0h / jne" (cshell+0x2224ec) decide si fue ese boton. Con un
+ * "jmp" en vez del "jne" se lo trata como a cualquier boton sin funcion. Solo si los bytes son exactamente esos. */
+static BYTE *cshell(void)                               /* el juego lo carga con otro nombre cada vez: cshXXXX.tmp */
+{
+    typedef BOOL(WINAPI * LISTAR)(HANDLE, HMODULE *, DWORD, DWORD *);
+    LISTAR listar = (LISTAR)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32EnumProcessModules");
+    HMODULE m[400];
+    DWORD n = 0, i;
+    if (!listar || !listar(GetCurrentProcess(), m, sizeof m, &n)) return NULL;
+    for (i = 0; i < n / sizeof m[0] && i < 400; i++) {
+        wchar_t ruta[MAX_PATH], *b;
+        if (!GetModuleFileNameW(m[i], ruta, MAX_PATH)) continue;
+        b = wcsrchr(ruta, L'\\');
+        if (b && !_wcsnicmp(b + 1, L"csh", 3)) return (BYTE *)m[i];
+    }
+    return NULL;
+}
+static void quitar_tutorial(void)
+{
+    static const BYTE antes[7] = {0x3D, 0xD0, 0x52, 0x00, 0x00, 0x75, 0x4F};
+    static DWORD ult;
+    BYTE *p;
+    DWORD v;
+    MEMORY_BASIC_INFORMATION mb;
+    if (!g_sin_tutorial || GetTickCount() - ult < 1000) return;
+    ult = GetTickCount();
+    p = cshell();
+    if (!p) return;
+    p += 0x2224EC;
+    if (!VirtualQuery(p, &mb, sizeof mb) || mb.State != MEM_COMMIT || (mb.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return;
+    if (memcmp(p, antes, sizeof antes)) return;         /* todavia sin desempaquetar, u otra version */
+    if (!VirtualProtect(p + 5, 1, PAGE_EXECUTE_READWRITE, &v)) return;
+    p[5] = 0xEB;
+    VirtualProtect(p + 5, 1, v, &v);
+    FlushInstructionCache(GetCurrentProcess(), p + 5, 1);
+    g_sin_tutorial = 0;
+    apuntar("boton TUTORIAL sin funcion");
+}
+
 static BOOL WINAPI m_NtUserPeekMessage(LPMSG m, HWND h, UINT a, UINT b, UINT q, UINT u)
 {
     BOOL r = r_NtUserPeekMessage(m, h, a, b, q, u);
     encerrar();
+    quitar_tutorial();
     if (r) escalar(m);                                  /* cada llamada llena un MSG nuevo: nunca dos veces */
     return r;
 }
@@ -481,6 +534,73 @@ static void acomodar(int mover)
     InterlockedExchange(&g_ajustando, 0);
 }
 
+/* ------------------------------------------------------------------ las paginas web del juego
+ * Son ventanas sueltas, con la del juego de duena (AtlAxWin100), con el Internet Explorer de Windows. El juego las coloca en las medidas de su imagen
+ * (1024x768); en una ventana de 800x600 quedaban corridas, grandes y tapando la X (medido 15/12 con RANK). */
+typedef HRESULT(WINAPI *NAVEGAR)(void *, VARIANT *, VARIANT *, VARIANT *, VARIANT *, VARIANT *);
+static NAVEGAR r_navegar;
+static HRESULT WINAPI m_navegar(void *yo, VARIANT *url, VARIANT *a, VARIANT *b, VARIANT *c, VARIANT *d)
+{
+    if (url && url->vt == VT_BSTR && url->bstrVal && g_ranking[0] && wcsstr(url->bstrVal, L"://wolfrank.")) {
+        typedef BSTR(WINAPI * CREARBSTR)(const OLECHAR *);
+        typedef void(WINAPI * SOLTARBSTR)(BSTR);
+        HMODULE o = GetModuleHandleW(L"oleaut32.dll");
+        CREARBSTR crear = o ? (CREARBSTR)(void *)GetProcAddress(o, "SysAllocString") : NULL;
+        SOLTARBSTR soltar = o ? (SOLTARBSTR)(void *)GetProcAddress(o, "SysFreeString") : NULL;
+        if (crear && soltar) {
+            VARIANT v;
+            HRESULT hr;
+            memset(&v, 0, sizeof v);
+            v.vt = VT_BSTR;
+            v.bstrVal = crear(g_ranking);
+            hr = r_navegar(yo, &v, a, b, c, d);
+            soltar(v.bstrVal);
+            apuntar("ranking: pagina local (%08lx)", (unsigned long)hr);
+            return hr;
+        }
+    }
+    return r_navegar(yo, url, a, b, c, d);
+}
+static void enganchar_paginas(void)
+{
+    static const GUID clase = {0x8856F961, 0x340A, 0x11D0, {0xA9, 0x6B, 0x00, 0xC0, 0x4F, 0xD7, 0x05, 0xA2}};
+    static const GUID iid = {0xD30C1661, 0xCDAF, 0x11D0, {0x8A, 0x3E, 0x00, 0xC0, 0x4F, 0xC9, 0xE2, 0x6E}};  /* IWebBrowser2 */
+    typedef HRESULT(WINAPI * CREARCOM)(const GUID *, void *, DWORD, const GUID *, void **);
+    HMODULE o = GetModuleHandleW(L"ole32.dll");
+    CREARCOM crear = o ? (CREARCOM)(void *)GetProcAddress(o, "CoCreateInstance") : NULL;
+    void *w = NULL;
+    if (r_navegar || !g_ranking[0] || !crear) return;
+    {                                                   /* ATL lo prepara recien al crear el cuadro: un paso tarde */
+        HRESULT(WINAPI * preparar)(void *) = (HRESULT(WINAPI *)(void *))(void *)GetProcAddress(o, "OleInitialize");
+        if (preparar) preparar(NULL);
+    }
+    if (FAILED(crear(&clase, NULL, 1, &iid, &w)) || !w) { apuntar("ranking: sin Internet Explorer"); return; }
+    cambiar_vtable(*(void ***)w, 52, (void *)m_navegar, (void **)&r_navegar);       /* Navigate2 */
+    ((ULONG(WINAPI *)(void *))(*(void ***)w)[2])(w);
+}
+static int es_pagina(HWND h)
+{
+    wchar_t clase[32];
+    return GetClassNameW(h, clase, 32) && !_wcsnicmp(clase, L"AtlAxWin", 8);
+}
+/* Aviso de Windows ANTES de crear cada ventana de este hilo: ahi todavia se le puede cambiar el lugar y el tamano. */
+static LRESULT CALLBACK al_crear(int codigo, WPARAM wp, LPARAM lp)
+{
+    if (codigo == HCBT_CREATEWND && g_hwnd && es_pagina((HWND)wp)) {
+        CREATESTRUCTW *c = ((CBT_CREATEWNDW *)lp)->lpcs;
+        if (c->hwndParent == g_hwnd && g_bbw && g_bbh) {
+            POINT p = {c->x, c->y};
+            a_real(&p);
+            c->x = p.x; c->y = p.y;
+            c->cx = MulDiv(c->cx, g_cw, g_bbw); c->cy = MulDiv(c->cy, g_ch, g_bbh);
+            g_paginas++;
+            enganchar_paginas();                        /* antes de que el juego le diga a donde ir */
+            apuntar("pagina web en %d,%d de %dx%d", c->x, c->y, c->cx, c->cy);
+        }
+    } else if (codigo == HCBT_DESTROYWND && g_paginas && es_pagina((HWND)wp)) g_paginas--;
+    return CallNextHookEx(NULL, codigo, wp, lp);
+}
+
 static LRESULT CALLBACK nuestra_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
@@ -518,6 +638,7 @@ static void tomar_ventana(HWND h)
     if (!h || h == g_hwnd) return;
     g_hwnd = h;
     g_proc = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)nuestra_proc);
+    SetWindowsHookExW(WH_CBT, al_crear, NULL, GetWindowThreadProcessId(h, NULL));
     apuntar("ventana del juego %p tomada", (void *)h);
 }
 

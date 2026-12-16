@@ -1,7 +1,7 @@
 # cliente/d3d9 — nuestro `d3d9.dll`: modo ventana
 
 WolfTeam no trae modo ventana, y en pantalla completa la segunda copia del juego no puede crear su video
-("A hardware TnL device was unable to be created"). Este dll lo resuelve, y **solo hace eso**: sin antitrampas,
+("A hardware TnL device was unable to be created"). Este dll lo resuelve, y arregla lo que figura abajo, nada más: sin antitrampas,
 sin conexiones a ninguna web, sin hilos ni revisiones periódicas.
 
 - `fuente/wolf_d3d9.c` — todo el dll (comentado al principio: qué hace y cómo).
@@ -23,6 +23,8 @@ sin conexiones a ninguna web, sin hilos ni revisiones periódicas.
 | La mira no gira sola | Si el juego prepara el ratón con su ventana detrás, el eje quedaba en 2147483648 y al volver la mira se iba al piso o giraba. Ahora empieza en cero . El 15/12 se agregaron dos casos: mover el ratón mientras carga el mapa, y que el foco cambie justo en ese momento. Cada vez queda anotado en `wolf_d3d9.log` (`pruebas/prueba_mira.c`) | 🟡 probado aparte, falta jugando |
 | Sigue andando sin el foco | Ignora el "perdiste el foco" (`WM_ACTIVATEAPP`) | ⬜ ver jugando |
 | Ratón | La pantalla se "estira" alrededor de la esquina del área de dibujo para que mida lo que la imagen (1024×768). El ejecutable está empaquetado y se salta la entrada de user32, así que el cursor y los mensajes del ratón se escalan en win32u (`NtUserGetCursorPos`, `NtUserPeekMessage`, `NtUserGetMessage`); en user32 quedan `SetCursorPos`, `ClipCursor`, `GetCursorInfo` y los rectángulos de la ventana | ✅ visto en el lobby (2 ventanas, también la de la derecha) |
+| RANK | El cuadro web se pone a la escala de la ventana (sin eso tapaba la X) y la dirección del ranking real se cambia por `WT_RANKING`, la página del servidor local | 🟡 `pruebas/prueba_paginas.c`, falta en el juego |
+| TUTORIAL | Con `WT_SIN_TUTORIAL=1` el botón no hace nada: se cambia un byte del juego **en memoria** (solo si los bytes son los esperados); los archivos no se tocan | ⬜ ver en el juego |
 
 ## Configuración
 
@@ -40,4 +42,5 @@ SiempreActivo=1   ; no se pausa al perder el foco
 ```
 
 Variables equivalentes: `WT_VENTANA`, `WT_ANCHO`, `WT_ALTO`, `WT_X`, `WT_Y`, `WT_MARCO`, `WT_SIEMPRE_ACTIVO`.
+`WT_RANKING` y `WT_SIN_TUTORIAL` las pone `jugar.py`; sin ellas el juego queda como siempre.
 Lo que hace queda en `wolf_d3d9.log` (carpeta del juego).

@@ -199,6 +199,11 @@ class LocalServices:
             grupos, next_seq, rmap, roster = local_lobby.principal_responder_data(self.capture_dir, 39702)
             main = await local_lobby.principal_server(
                 REAL_PORTS['main'], grupos, next_seq, rmap, roster, self.session_dir, 'main', host=self.host)
+            try:                                        # la ventana RANK del juego; sin ella todo lo demas anda
+                import ranking_web
+                await ranking_web.start_service(host=self.host)
+            except OSError as e:
+                print('Ranking apagado:', e, flush=True)
             self.ready.set()
             async with buddy, broker, main:
                 await asyncio.gather(buddy.serve_forever(), broker.serve_forever(), main.serve_forever())

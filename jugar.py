@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 
 RAIZ = os.path.dirname(os.path.abspath(__file__))
 SERVIDOR = os.path.join(RAIZ, 'servidor')
@@ -307,13 +308,14 @@ def hueco_libre(cfg, abiertos):
     return n
 
 
-def entorno_ventana(cfg, n):
+def entorno_ventana(cfg, n, cuenta=''):
     """Lo que lee nuestro d3d9.dll (WT_*) para la copia numero n."""
     ancho, alto = cfg.get('tamano', [800, 600])
     x, y = lugar(n, ancho, alto)
     return {'WT_VENTANA': '1' if cfg.get('ventana', True) else '0', 'WT_ANCHO': str(ancho), 'WT_ALTO': str(alto),
             'WT_X': str(x), 'WT_Y': str(y), 'WT_MARCO': '1' if cfg.get('marco', True) else '0',
-            'WT_SIEMPRE_ACTIVO': '1'}
+            'WT_SIEMPRE_ACTIVO': '1', 'WT_SIN_TUTORIAL': '0' if cfg.get('tutorial') else '1',
+            'WT_RANKING': 'http://127.0.0.1:19780/?' + urllib.parse.urlencode({'cuenta': cuenta})}
 
 
 # ----------------------------------------------------------------- abrir el juego sin quedarse con el proceso
@@ -384,7 +386,7 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
     numero = hueco_libre(cfg, abiertos)
     extra = [str(a) for a in cfg.get('argumentos_extra', [])]
     p = abrir_sin_quedarse(exe, [cuenta, CONTRASENA, str(cfg.get('canal', CANAL))] + extra, juego,
-                           entorno_ventana(cfg, numero))
+                           entorno_ventana(cfg, numero, cuenta))
     if p is None:
         aviso(f'No se pudo abrir el juego ({C.get_last_error()}).')
         return None
