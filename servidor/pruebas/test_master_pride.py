@@ -48,6 +48,23 @@ async def main():
     q = p[2 + p[1] + 99:]; cab = struct.pack('<I', pid) + Lu('MANADA') + Lu(NICK)
     check('al volver a entrar, 13/35 trae el pride y su MASTER', q.startswith(cab), q[:40].hex())
     check('  miembros y marca de MASTER como en la grabacion', q[len(cab):len(cab) + 12] == bytes.fromhex('000000000200000000000008'))
+    # la marca: solo la registra el MASTER, y viaja en el perfil al volver a entrar
+    pedido = msg(0x14, 0x86, pad(bytes(4) + La('803803427906')))
+    marca = lambda: con.execute('SELECT marca FROM prides WHERE id=?', (pid,)).fetchone()[0]
+    await B.send(pedido); r = await B.rd()
+    check('un miembro no registra la marca, y se le avisa', marca() == '' and get(r, 0x14, 0x87)[0][:1] != bytes(1)
+          and bool(get(r, 0x13, 0x0f)), ops(r))
+    await A.send(pedido); r = await A.rd()
+    check('el MASTER si la registra', marca() == '803803427906' and get(r, 0x14, 0x87) == [bytes(16)], ops(r))
+    for quien, login, estado in (('MASTER', loginA, '0008'), ('miembro', loginB, '0800')):
+        (A if quien == 'MASTER' else B).w.close(); await asyncio.sleep(.5); X, rx = await cli(login)
+        p = (get(rx, 0x13, 0x35) or [b''])[0]
+        if not p:
+            await X.send(msg(0x13, 0x34, b'')); p = (get(await X.rd(), 0x13, 0x35) or [b''])[0]
+        q = p[2 + p[1] + 99:][len(cab):]
+        X.w.close()
+        check(f'perfil del {quien} con la marca y su estado', q.startswith(bytes(4) + b'\x02' + La('803803427906') + bytes(4)
+              + bytes.fromhex(estado)), q[:32].hex())
     # contra los dos 13/35 reales con pride (GUION2)
     import glob, json, pride
     reales = []

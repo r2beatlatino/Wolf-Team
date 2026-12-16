@@ -268,12 +268,19 @@ def perfil_con_pride(con, cuenta, body):
     if not p:
         return body
     n = 2 + body[1]
-    cola = bytearray(12)
-    cola[4] = len(_miembros(con, p['id'])) & 0xff
-    if _es(p['lider'], cuenta): cola[11] = 8         # real: MASTER 08 en [11], SUB-MASTER 08 en [10]
-    elif p['rango'] == RANGO_SUB: cola[10] = 8       # miembro normal: no grabado, queda en 0
+    # Como lo lee el juego (cshell+0x21bff5): [u32][u8 miembros][La marca][u16][Lu intro][Lu ?][estado][rango].
+    # Estado: 0 = soy el MASTER, 8 = no lo soy (al ceder el mando, 17/21 pasa de uno a otro: cshell+0x24d3dc); de 10
+    # para arriba se esta cerrando y sigue [La fecha]. Al miembro normal se le mandaba 0: se creia MASTER y le dejaba
+    # registrar la marca (15/12).
+    yo = _es(p['lider'], cuenta)
+    if p.get('disolver_en'):
+        estado = bytes([max(10, ESPERA_DISOLUCION // 60)]) + La(p.get('disol_fecha') or '')
+    else:
+        estado = bytes([0 if yo else 8])
+    cola = (bytes(4) + bytes([len(_miembros(con, p['id'])) & 0xff]) + La(p['marca']) + bytes(2) + Lu(p['intro']) + Lu('')
+            + estado + bytes([8 if yo else 0]))      # VERIFICADO sin marca ni intro: MASTER 00 08, SUB-MASTER 08 00
     return _pad(body[:n + PERFIL_FIN_NOMBRE] + struct.pack('<I', p['id']) + Lu(p['nombre'])
-                + Lu(_nick(con, p['lider'])) + bytes(cola))
+                + Lu(_nick(con, p['lider'])) + cola)
 
 # [u32 a][u32 b] de los registros: DESCONOCIDO. Visto (0,1) en el MASTER y casi siempre (1,0) en el resto
 # (CuentaA01 tuvo (0,1) tambien como miembro/solicitante). Usamos MASTER (0,1), resto (1,0).
@@ -600,8 +607,12 @@ def h_marca(ctx, body):                              # 14/86
     marca = ''.join(c for c in marca if c.isdigit())[:12]
     with _con(ctx) as con:
         p = _pride_de(con, ctx.nombre)
-        if p and p['rango'] == RANGO_MASTER and len(marca) == 12:
-            con.execute('UPDATE prides SET marca=? WHERE id=?', (marca, p['id'])); con.commit()
+        if not p or p['rango'] != RANGO_MASTER or len(marca) != 12:
+            # SUPUESTO: no hay un rechazo grabado. Con algo distinto de 0 el juego no da la marca por puesta.
+            ctx.push(0x14, 0x87, _pad(b'\x01\x01'))
+            _aviso(ctx, 'Solo el MASTER puede registrar la marca del Pride.')
+            return
+        con.execute('UPDATE prides SET marca=? WHERE id=?', (marca, p['id'])); con.commit()
     ctx.push(0x14, 0x87, bytes(16))
 
 def h_buscar_jugador(ctx, body):                     # 13/1c
