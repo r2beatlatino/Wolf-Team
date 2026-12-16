@@ -21,7 +21,7 @@ import importlib
 # OPS = {(b2,b1): handler(ctx, body)} y opcionalmente al_login(ctx) / crear_tablas(con).
 # Si un modulo falta o falla al cargar, el servidor sigue como antes (respuestas grabadas).
 MODULOS = []
-for _nm in ('inventario', 'regalos', 'pride', 'usar_items', 'eventos'):
+for _nm in ('inventario', 'regalos', 'pride', 'usar_items', 'eventos', 'ruleta'):
     try:
         MODULOS.append(importlib.import_module(_nm))
     except Exception as _e:          # no existe todavia o tiene un error: se avisa y se sigue
@@ -597,7 +597,11 @@ def _name_field(nm):
 
 # PRIDE JUNTO AL JUGADOR (protocolo/amigos_pride.md 3.6, VERIFICADO en GUION): justo despues del
 # nick va el pride. 15/03: [Lu nombre_pride] (vacio = 00). 16/05 y 16/07: [Lu nombre_pride][La marca]
-# (vacio = 00 00). _PRIDE_DE(nombre) -> (nombre_pride, marca) o None; lo fija principal_server.
+# (vacio = 00 00). _PRIDE_DE(nombre) -> (nombre_pride, marca, numero) o None; lo fija principal_server.
+# MARCA: ademas de los 12 digitos, cada una tiene un NUMERO (u32 justo antes de [La cuenta]; 0 = sin marca). El juego
+# guarda la imagen por ese numero: con uno fijo para todos pintaba la marca de un pride en otro jugador (15/12).
+# El 15/03 tambien lleva los digitos tras el nombre del pride (leido del cliente: cshell+0x224c40): sin ellos, quien
+# no es de ese pride no puede dibujarla.
 _PRIDE_DE = None
 
 def _pride_de(nm):
@@ -606,14 +610,11 @@ def _pride_de(nm):
     except Exception:
         return None
 
-def _pride_lobby(nm):                     # 15/03
+def _marca_num(nm):
     p = _pride_de(nm)
-    if not p:
-        return b'\x00'
-    u = (p[0] or '').encode('utf-16-le')[:60]
-    return bytes([len(u)]) + u
+    return (p[2] if p and len(p) > 2 and p[1] else 0).to_bytes(4, 'little')
 
-def _pride_sala(nm):                      # 16/05 y 16/07
+def _pride_sala(nm):                      # 15/03, 16/05 y 16/07
     p = _pride_de(nm)
     if not p:
         return b'\x00\x00'
@@ -628,8 +629,8 @@ def _pride_sala(nm):                      # 16/05 y 16/07
 # -> el juego ponia el nombre de uno con el slot/ID de otro (A veia 'CuentaA01' en azul slot 3).
 _PLAYER_STATS73 = _PLAYER_STATS89[:73]
 
-def _slot_block(team, pos, pid, nivel=0x3d):
-    return bytes([team & 0xff, pos & 0xff, 0]) + (pid or _REC_PID) + b'\x00\x00' + bytes([nivel & 0xff]) + _ROOM_CONFIG48[40:48]
+def _slot_block(team, pos, pid, nivel=0x3d, marca=bytes(4)):
+    return bytes([team & 0xff, pos & 0xff, 0]) + (pid or _REC_PID) + b'\x00\x00' + bytes([nivel & 0xff]) + bytes(4) + marca
 
 # CONFIG REAL DE LA SALA (mapa, modo, tiempo...). El cliente la manda al crear (16/0c) o al
 # cambiar opciones (16/14) como: [Ltitulo][titulo][Lclave][clave UTF-16][resto]. El servidor
@@ -732,7 +733,7 @@ def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None
     for k, (nm, pid, team, pos) in enumerate(players):
         st = bytearray(_put_udp(_PLAYER_STATS73, udps[k]))   # direccion UDP de ESTE jugador
         st[68] = (idxs[k + 1] & 0xff) if k + 1 < len(players) else 0x42
-        body += _slot_block(team, pos, pid, _nivel(nm)) + _name_field(nm) + _pride_sala(nm) + bytes(st[2:])
+        body += _slot_block(team, pos, pid, _nivel(nm), _marca_num(nm)) + _name_field(nm) + _pride_sala(nm) + bytes(st[2:])
     while len(body) % 16:
         body += b'\x00'
     return body
@@ -740,7 +741,7 @@ def make_room_state_body(roomname, names, master_idx=0, room_no=1, room_cfg=None
 
 # Plantillas REALES (JOIN2) para GENERAR la lista de jugadores en sala (15/03): cabecera 17B
 # (byte[2]=COUNT) y stats 21B de un jugador SIN clan. Asi la sala muestra los nombres REALES.
-_PLIST_HEADER17 = bytes.fromhex('00000500360a00003d00000000cf040000')
+_PLIST_HEADER17 = bytes.fromhex('00000500360a00003d0000000000000000')
 _PLIST_STATS21 = bytes.fromhex('00000000000000046f0a00003d0000000000000000')
 
 def make_player_list_body_multi(names):
@@ -754,11 +755,12 @@ def make_player_list_body_multi(names):
         out[4:6] = players[0][1]
     if players:
         out[8] = _nivel(players[0][0])
+        out[13:17] = _marca_num(players[0][0])
     for i, (nm, pid, _t, _p) in enumerate(players):
-        out += _name_field(nm) + _pride_lobby(nm) + _PLIST_STATS21[1:7]
+        out += _name_field(nm) + _pride_sala(nm) + _PLIST_STATS21[2:7]
         if i + 1 < len(players):
             nxt = players[i + 1][1] or _REC_PID
-            out += _PLIST_STATS21[7:8] + nxt + _PLIST_STATS21[10:12] + bytes([_nivel(players[i + 1][0])]) + _PLIST_STATS21[13:]
+            out += _PLIST_STATS21[7:8] + nxt + _PLIST_STATS21[10:12] + bytes([_nivel(players[i + 1][0])]) + bytes(4) + _marca_num(players[i + 1][0])
     while len(out) % 16:
         out += b'\x00'
     return bytes(out)
@@ -784,6 +786,7 @@ def make_room_info_body(name, pid=None, team=None, pos=None, index=None, udp=Non
     if index is not None:
         hdr[7] = index & 0xff
     hdr[18] = _nivel(name)
+    hdr[23:27] = _marca_num(name)
     if observador:                       # real GRABADOR 15:49:15: numero 0x10, equipo 0, pos ff, [16] = 10
         hdr[16] = 0x10
     out = (bytes(hdr) + bytes([len(a)]) + a + bytes([len(u)]) + u + _pride_sala(name)
@@ -903,7 +906,15 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
         def _PRIDE_DE(nm, _prm=_prm):
             with db._lock:
                 p = _prm.de(db.db, nm)
-            return (p.get('nombre'), p.get('marca')) if p else None
+            return (p.get('nombre'), p.get('marca'), p.get('marca_num') or 0) if p else None
+
+    def _companeros(nombre):
+        """La cuenta y los miembros de su pride."""
+        if _prm is None:
+            return {nombre}
+        with db._lock:
+            p = _prm.de(db.db, nombre)
+            return {nombre} | ({m['cuenta'] for m in _prm._miembros(db.db, p['id'])} if p else set())
 
     def push_a_nombre(nombre, b2, b1, body):
         for _c, cn in sorted(conns.items(), reverse=True):     # la conexion mas reciente
@@ -1538,8 +1549,13 @@ async def principal_server(port, groups, next_seq, rmap, roster, session_dir, na
                     tit, rm = sala_de(cid)
                     if op in MOD_OPS and ctx() is not None:    # MODULOS con estado (inventario, regalos, pride)
                         modn, h = MOD_OPS[op]
+                        cambia_pride = op in ((0x17, 0x00), (0x17, 0x02), (0x17, 0x0e), (0x17, 0x22), (0x14, 0x86))
                         try:
+                            antes = _companeros(user['name']) if cambia_pride else set()
                             h(ctx(), cuerpo(wire))
+                            if cambia_pride:                     # la marca que ven sus amigos en MENSAJERIA
+                                with db._lock:
+                                    buddy_service.avisar_ext(db.db, antes | _companeros(user['name']))
                             emit({'t': time.time(), 'ev': 'modulo', 'modulo': modn, 'req': f'{b2:02x}/{b1:02x}'})
                             if modn == 'pride' and rm is not None and op in ((0x17, 0x00), (0x17, 0x02), (0x17, 0x0e),
                                                                             (0x17, 0x20), (0x17, 0x22), (0x1a, 0x30)):

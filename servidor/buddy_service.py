@@ -115,6 +115,36 @@ def enviar_a(nombre, data):
         return False
 
 
+EXT = 0xC065          # subcodigo del tunel con los 16 B de 0x3104: nivel y marca que se ven en MENSAJERIA
+
+def ext_de(con, nombre):
+    """[nivel u8][numero de marca u32][u16 0][4 x u16 de la marca][0], como lo lee el juego (cshell+0x366cf0). El propio
+    juego solo lo manda al registrar la marca, y por eso los amigos se veian todos con el nivel y la marca de fabrica."""
+    import pride
+    try:
+        p = pride.de(con, nombre) or {}
+        nivel = pride._nivel(con, nombre)
+    except sqlite3.Error:
+        return None
+    m = p.get('marca') or ''
+    num = p.get('marca_num', 0) if len(m) == 12 else 0
+    return struct.pack('<BIH4HB', nivel, num, 0, *([int(m[i:i + 3]) for i in (0, 3, 6, 9)] if num else [0] * 4), 0)
+
+def enviar_ext(con, destino, de_quien):
+    ext = ext_de(con, de_quien)
+    if ext:
+        enviar_a(destino, tunel_2021(de_quien, de_quien, EXT, ext))
+
+def avisar_ext(con, nombres):
+    """Nivel y marca nuevos de `nombres` a los amigos que los tienen y estan conectados."""
+    if not CONEXIONES:
+        return
+    for n in nombres:
+        for quien in quienes_me_tienen(con, n):
+            if conectado(quien):
+                enviar_ext(con, quien, n)
+
+
 async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=None):
     suffix, replies = templates()
     log_path = Path(log_path) if log_path else None
@@ -137,6 +167,9 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
             if conectado(a): writer.write(estado_3fff(CONEXIONES[a.lower()]['nombre'], True))
         for quien in quienes_me_tienen(con, me):              # aviso a quienes me tienen
             enviar_a(quien, estado_3fff(me, True))
+        for a, _g in amigos:
+            enviar_ext(con, me, a)
+        avisar_ext(con, [me])
         pend = con.execute('SELECT id, origen, sub, datos FROM buddy_pendientes WHERE destino=? ORDER BY id', (me,)).fetchall()
         for _i, origen, sub, datos in pend:
             writer.write(tunel_2021(origen, origen, sub, datos))
@@ -155,6 +188,7 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
                 writer.write(agregado_3001(fid, fid, grupo, rtc=1)); return
             con.execute('INSERT OR REPLACE INTO amigos VALUES (?,?,?,?)', (me, fid, grupo, time.time())); con.commit()
             writer.write(agregado_3001(fid, fid, grupo) + estado_3fff(fid, conectado(fid)))
+            enviar_ext(con, me, fid)
             log(session, 'amigo_agregado', amigo=fid, grupo=grupo); return
         if opcode == 0x3002:
             fid = rd_id(body)
@@ -173,6 +207,8 @@ async def start_service(port=19704, log_path=None, host='127.0.0.1', db_path=Non
             writer.write(rtc_frame(opcode + 1)); return
         if opcode == 0x2020:
             flag, sub, data, dest = parse_2020(body)
+            if sub == EXT:                                     # el juego pone el id del pride, no el numero de la marca
+                data = ext_de(con, me) or data
             for d in dest:
                 if not enviar_a(d, tunel_2021(me, me, sub, data)) and flag == 1:
                     con.execute('INSERT INTO buddy_pendientes (destino, origen, sub, datos, creado) VALUES (?,?,?,?,?)',

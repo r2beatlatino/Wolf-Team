@@ -15,7 +15,8 @@ Peticiones (b2/b1 del cliente -> respuesta):
   17/20 -> 17/21 ceder MASTER        17/22 -> 17/23 expulsar (SUPUESTO: a uno mismo = salir)
   1a/30 -> avisos 13/0f "**" + 17/1f  dar(01)/quitar(00) SUB-MASTER (max 3)
   17/40 -> 17/41 conectados          17/12 -> 17/13 intro/aviso
-  17/14 -> 17/15 + 17/19             17/3e -> 17/3f   17/48 -> 17/49   17/32 (sin respuesta)
+  17/14 -> 17/15 + 17/19             17/3e -> 17/3f   17/32 (sin respuesta)
+  17/48 -> 17/49 CADENA DE PRIDE      17/46 -> 17/47 mi grado en la cadena
   14/86 -> 14/87 marca (12 digitos)  13/1c -> 13/1d buscar jugador por nick
 """
 import struct, time, sqlite3
@@ -56,6 +57,10 @@ CREATE TABLE IF NOT EXISTS pride_solicitudes (
     cuenta   TEXT NOT NULL,
     fecha    TEXT NOT NULL,
     PRIMARY KEY (pride_id, cuenta)
+);
+CREATE TABLE IF NOT EXISTS pride_marcas (
+    num   INTEGER PRIMARY KEY AUTOINCREMENT,
+    marca TEXT NOT NULL UNIQUE
 );
 CREATE TABLE IF NOT EXISTS pride_creaciones (
     cuenta TEXT NOT NULL COLLATE NOCASE,
@@ -124,6 +129,18 @@ def _miembros(con, pid):
     """Orden: MASTER primero, luego por ingreso (VERIFICADO: tras ceder el MASTER, el nuevo va primero)."""
     return [dict(r) for r in _q(con, 'SELECT * FROM pride_miembros WHERE pride_id=? '
                                      'ORDER BY (rango=8) DESC, ingreso', (pid,))]
+
+def _num_marca(con, marca):
+    """Numero de la marca (0 = sin marca). En el real cada marca tiene el suyo (803803427906 = 1254) y el juego guarda
+    la imagen por ese numero: la misma marca lleva siempre el mismo y una nueva lleva otro."""
+    if not marca:
+        return 0
+    r = con.execute('SELECT num FROM pride_marcas WHERE marca=?', (marca,)).fetchone()
+    if r is None:
+        con.execute('INSERT INTO pride_marcas (num, marca) SELECT MAX(2000, COALESCE(MAX(num), 0)) + 1, ? FROM pride_marcas', (marca,))
+        con.commit()
+        r = con.execute('SELECT num FROM pride_marcas WHERE marca=?', (marca,)).fetchone()
+    return r[0]
 
 def _subs(con, pid):
     return [r[0] for r in _q(con, 'SELECT cuenta FROM pride_miembros WHERE pride_id=? AND rango=? ORDER BY ingreso',
@@ -205,7 +222,8 @@ def de(con, nombre):
     if not p:
         return None
     rol = {RANGO_MASTER: 'master', RANGO_SUB: 'sub'}.get(p['rango'], 'miembro')
-    return {'id': p['id'], 'nombre': p['nombre'], 'marca': p['marca'] or '', 'rango': p['rango'], 'rol': rol,
+    return {'id': p['id'], 'nombre': p['nombre'], 'marca': p['marca'] or '', 'marca_num': _num_marca(con, p['marca']),
+            'rango': p['rango'], 'rol': rol,
             'lider': p['lider']}
 
 
@@ -260,17 +278,24 @@ def _nick(con, cuenta):
     return (r[0] if r else None) or cuenta
 
 PERFIL_FIN_NOMBRE = 99            # 13/35: el pride empieza 99 bytes despues del nombre propio
+PERFIL_NUM_MARCA = 95             # 13/35: numero de la marca (leido de 4 grabaciones)
+
+def _poner_num(body, tras_nombre, num):
+    o = 2 + body[1] + tras_nombre
+    return body[:o] + struct.pack('<I', num) + body[o + 4:]
 
 def perfil_con_pride(con, cuenta, body):
     """13/35 con el pride propio al final (VERIFICADO GUION2, MASTER y SUB-MASTER; 192 B). Sin esto, el que entra
     teniendo pride ve la pantalla de "crear pride" (paso el 15/12). Sin pride van ceros (128 B)."""
     p = _pride_de(con, cuenta)
+    body = _poner_num(body, PERFIL_NUM_MARCA, _num_marca(con, p['marca']) if p else 0)
     if not p:
         return body
     return _pad(body[:2 + body[1] + PERFIL_FIN_NOMBRE] + _bloque_pride(con, p, cuenta, p['aviso']))
 
 
 OTRO_FIN_NOMBRE = 72              # 13/25: el pride empieza 72 bytes despues del nombre
+OTRO_NUM_MARCA = 48               # 13/25: numero de la marca (real: 1255 en InfinityNS, 0 en un pride sin marca)
 
 
 def otro_con_pride(con, cuenta, body):
@@ -279,6 +304,7 @@ def otro_con_pride(con, cuenta, body):
     p = _pride_de(con, cuenta)
     if not p:
         return body
+    body = _poner_num(body, OTRO_NUM_MARCA, _num_marca(con, p['marca']))
     return _pad(body[:2 + body[1] + OTRO_FIN_NOMBRE] + _bloque_pride(con, p, cuenta, '') + bytes(18))
 
 
@@ -599,6 +625,38 @@ def h_conectados(ctx, body):                         # 17/40
     ids = [m for m in ms if m.lower() in on]
     ctx.push(0x17, 0x41, _pad(b'\0' + bytes([len(ids)]) + b''.join(La(i) for i in ids)))
 
+# CADENA DE PRIDE. El juego reparte a los miembros CONECTADOS en filas de 5, 8, 10, 12 y 15 (cshell+0x3813f0): las
+# primeras 5 plazas son grado 4 y las siguientes 3, 2 y 1. Con 5 o menos no hay grado (OFF) y con mas de 35 todos "Bingo".
+FILAS_CADENA = ((5, 4), (8, 3), (10, 2), (12, 1))
+CADENA_OFF, CADENA_BINGO, CADENA_MAX = 0, 100, 50
+
+def _en_cadena(ctx, con):
+    """Miembros conectados, de la ultima plaza del juego a la primera (SUPUESTO: quien entro antes tiene mejor grado)."""
+    p = _pride_de(con, ctx.nombre)
+    mios = {m['cuenta'].lower() for m in _miembros(con, p['id'])} if p else set()
+    return [n for n in (ctx.conectados() if ctx.conectados else [ctx.nombre]) if n.lower() in mios][:CADENA_MAX]
+
+def grado_cadena(puesto, total):
+    """`puesto` desde 0 en el orden en que los pinta el juego."""
+    if total <= 5: return CADENA_OFF
+    if total > 35: return CADENA_BINGO
+    for plazas, grado in FILAS_CADENA:
+        if puesto < plazas: return grado
+        puesto -= plazas
+    return CADENA_OFF
+
+def h_cadena(ctx, body):                             # 17/48 -> [0][n] x [La cuenta][Lu nick][orden u32, de mayor a menor]
+    with _con(ctx) as con:
+        filas = [La(n) + Lu(_nick(con, n)) + struct.pack('<I', i) for i, n in enumerate(_en_cadena(ctx, con))]
+    ctx.push(0x17, 0x49, _pad(b'\0' + bytes([len(filas)]) + b''.join(filas)))
+
+def h_mi_cadena(ctx, body):                          # 17/46 -> [0][?][grado][conectados]
+    with _con(ctx) as con:
+        ms = [n.lower() for n in _en_cadena(ctx, con)]
+    yo = ctx.nombre.lower()
+    grado = grado_cadena(len(ms) - 1 - ms.index(yo), len(ms)) if yo in ms else CADENA_OFF
+    ctx.push(0x17, 0x47, _pad(bytes([0, 0, grado, len(ms)])))
+
 def h_intro(ctx, body):                              # 17/12
     intro, o = _rd_lu(body, 0)
     aviso, _ = _rd_lu(body, o)
@@ -664,7 +722,8 @@ OPS = {
     (0x17, 0x12): h_intro,
     (0x17, 0x14): h_17_14,
     (0x17, 0x3e): _ceros(0x3f),
-    (0x17, 0x48): _ceros(0x49),
+    (0x17, 0x48): h_cadena,
+    (0x17, 0x46): h_mi_cadena,
     (0x17, 0x32): h_17_32,
     (0x14, 0x86): h_marca,
     (0x13, 0x1c): h_buscar_jugador,

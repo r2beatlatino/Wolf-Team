@@ -10,7 +10,7 @@ res = []
 def check(n, ok, det=''): res.append(ok); print(('OK   ' if ok else 'FALLA'), n, '' if ok else det)
 sin = ll.make_room_state_body('sala', [('CuentaA01', b'\x01\x0b', 1, 0)]); sin7 = ll.make_room_info_body('CuentaA01', b'\x01\x0b', 1, 0, 0)
 sin3 = ll.make_player_list_body_multi([('CuentaA01', b'\x01\x0b')])
-ll._PRIDE_DE = lambda nm: ('FULL', '803803427906') if nm == 'CuentaA01' else None
+ll._PRIDE_DE = lambda nm: ('FULL', '803803427906', 1254) if nm == 'CuentaA01' else None
 con = ll.make_room_state_body('sala', [('CuentaA01', b'\x01\x0b', 1, 0), ('CuentaB02', b'\x02\x0b', 2, 0)])
 nick = bytes([18]) + 'CuentaA01'.encode('utf-16-le')
 real_tras_nick = bytes.fromhex('08460055004c004c000c383033383033343237393036')   # ejemplo real GUION
@@ -21,7 +21,24 @@ c7 = ll.make_room_info_body('CuentaA01', b'\x01\x0b', 1, 0, 0)
 check('16/07: tras el nick va el pride y la marca', (nick + real_tras_nick) in c7)
 check('16/07: crece exactamente lo que ocupa el pride', len(c7.rstrip(b'\x00')) - len(sin7.rstrip(b'\x00')) == len(real_tras_nick) - 2)
 c3 = ll.make_player_list_body_multi([('CuentaA01', b'\x01\x0b'), ('CuentaB02', b'\x02\x0b')])
-check('15/03: tras el nick va [FULL] (sin marca)', (nick + bytes.fromhex('08460055004c004c00') + b'\x00') in c3)
+def leer_1503(b):
+    """Los mismos pasos que el cliente (cshell+0x224c40): cuenta, nivel, numero de marca, pride y marca."""
+    o, out = 3, []
+    def tira():
+        nonlocal o
+        n = b[o]; t = b[o + 1:o + 1 + n]; o += 1 + n; return t
+    for _ in range(b[2]):
+        nivel, num = b[o + 5], int.from_bytes(b[o + 10:o + 14], 'little'); o += 14
+        cu = tira().decode(); tira(); pr = tira().decode('utf-16-le'); ma = tira().decode(); o += 5
+        out.append((cu, nivel, num, pr, ma))
+    return out, b[o:]
+l3, resto = leer_1503(c3)
+check('15/03: marca y numero del que tiene pride, nada en el otro', [x[:1] + x[2:] for x in l3] ==
+      [('CuentaA01', 1254, 'FULL', '803803427906'), ('CuentaB02', 0, '', '')] and not any(resto), l3)
+c3 = ll.make_player_list_body_multi([('CuentaB02', b'\x02\x0b'), ('CuentaA01', b'\x01\x0b')])
+check('15/03: igual si va segundo en la lista', [x[2] for x in leer_1503(c3)[0]] == [0, 1254], leer_1503(c3))
+n4 = (1254).to_bytes(4, 'little')
+check('16/05 y 16/07: numero de marca justo antes de la cuenta (real 23 21:03)', n4 + b'\x09CuentaA01' in con and c7[23:27] == n4)
 ll._PRIDE_DE = None
 check('sin pride: 16/05 igual que antes', ll.make_room_state_body('sala', [('CuentaA01', b'\x01\x0b', 1, 0)]) == sin)
 check('sin pride: 16/07 y 15/03 igual que antes', ll.make_room_info_body('CuentaA01', b'\x01\x0b', 1, 0, 0) == sin7 and ll.make_player_list_body_multi([('CuentaA01', b'\x01\x0b')]) == sin3)

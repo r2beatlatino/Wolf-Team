@@ -23,7 +23,7 @@ def sobre_login(user, challenge):
     return frame(0x1010, head + AES.new(derive_key(user.encode(), b'', challenge), AES.MODE_ECB).encrypt(bloques))
 
 class Cli:
-    def __init__(s, nombre): s.nombre = nombre; s.buf = b''
+    def __init__(s, nombre): s.nombre = nombre; s.ext = []     # ext: nivel y marca de los amigos (2021 + C065), aparte
     async def conectar(s, port):
         s.r, s.w = await asyncio.open_connection('127.0.0.1', port)
         s.w.write(frame(0x1000)); await s.w.drain()
@@ -36,7 +36,10 @@ class Cli:
     async def todos(s, t=0.3):
         out = []
         try:
-            while True: out.append(await s.leer(t))
+            while True:
+                m = await s.leer(t)
+                if m[0] == 0x2021 and m[1][92:94] == b'\x65\xc0': s.ext.append((m[1][:52].rstrip(b'\0').decode(), m[1][96:]))
+                else: out.append(m)
         except asyncio.TimeoutError:
             return out
     async def env(s, op, body=b''):
@@ -96,6 +99,18 @@ async def test_buddy():
     await T.env(0x2020, b'\x01' + struct.pack('<HH', 0xc011, 4) + b'h\0i\0' + struct.pack('<H', 1) + b'Nadie'.ljust(52, b'\0'))
     N = Cli('Nadie'); await N.conectar(port); m = await N.todos()
     check('pendiente entregado al conectarse', [o for o, _ in m][-1] == 0x2021 and m[-1][1].endswith(b'h\0i\0'), m)
+    # --- nivel y marca de los amigos en MENSAJERIA (2021 + C065, 16 B como los reales de 3104) ---
+    con = cuentas_db.compartida(os.environ['WV_CUENTAS_DB'])
+    cuentas_db.Cuentas().cuenta('CuentaA01'); pride.crear_tablas(con)
+    check('al entrar recibe nivel y marca del amigo', F2.ext and F2.ext[-1][0] == 'CuentaA01' and len(F2.ext[-1][1]) == 16, F2.ext)
+    con.execute("INSERT INTO prides (id, nombre, lider, marca, creado) VALUES (9,'FULL','CuentaA01','803803427906',0)")
+    con.execute("INSERT INTO pride_miembros VALUES (9,'CuentaA01',8,0)"); con.commit()
+    F2.ext.clear(); buddy_service.avisar_ext(con, ['CuentaA01']); await F2.todos()
+    x = F2.ext[-1][1] if F2.ext else bytes(16); num = pride.de(con, 'CuentaA01')['marca_num']
+    check('marca nueva: llega al amigo sin reconectar', num and x[1:5] == struct.pack('<I', num)
+          and x[5:] == bytes.fromhex('000023032303ab018a0300'), x.hex())
+    for t in ('prides', 'pride_miembros', 'pride_marcas'): con.execute(f'DELETE FROM {t}')
+    con.execute("DELETE FROM sqlite_sequence"); con.commit()
     # --- eliminar ---
     await T.env(0x3002, b'CuentaB02'.ljust(52, b'\0')); m = await T.todos()
     check('3002 -> 3003 [0000][id]', len(m) == 1 and m[0][0] == 0x3003 and m[0][1] == b'\0\0' + b'CuentaB02'.ljust(52, b'\0'), m)
@@ -141,7 +156,17 @@ def test_pride():
     run(A, 0x17, 0x12, bytes.fromhex('0467006700080a000a000a000a000000'))
     check('17/12 -> 17/13 (GUION)', run(A, 0x17, 0x12, bytes.fromhex('0467006700080a000a000a000a000000')) == [('17/13', '00046700670000000000000000000000')])
     check('14/86 marca -> 14/87', run(A, 0x14, 0x86, bytes.fromhex('000000000c3830333830333432373930360000000cf0a61c0cf0a61c3cf7ff0e')) == [('14/87', '00' * 16)])
-    check('pride.de lider', pride.de(con, 'CuentaA01') == {'id': 0x8d, 'nombre': 'FULL', 'marca': '803803427906', 'rango': 8, 'rol': 'master', 'lider': 'CuentaA01'}, pride.de(con, 'CuentaA01'))
+    # CADENA DE PRIDE: leida con los pasos del cliente (cshell+0x317920)
+    b = bytes.fromhex(dict(run(A, 0x17, 0x48))['17/49']); o = 2; filas = []
+    for _ in range(b[1]):
+        n = b[o]; c_ = b[o + 1:o + 1 + n].decode(); o += 1 + n; n = b[o]; k = b[o + 1:o + 1 + n].decode('utf-16-le'); o += 1 + n + 4
+        filas.append((c_, k))
+    check('17/48 -> 17/49: el miembro conectado', b[0] == 0 and filas == [('CuentaA01', 'CuentaA01')] and not any(b[o:]), filas)
+    check('17/46 -> 17/47: OFF con 1 conectado', run(A, 0x17, 0x46) == [('17/47', '00000001' + '00' * 12)], run(A, 0x17, 0x46))
+    check('cadena sin pride: vacia', run(B, 0x17, 0x48) == [('17/49', '00' * 16)])
+    check('grados de la cadena como los pinta el juego', [pride.grado_cadena(0, 5), pride.grado_cadena(0, 6), pride.grado_cadena(5, 6),
+          pride.grado_cadena(34, 35), pride.grado_cadena(0, 36)] == [0, 4, 3, 1, 100])
+    check('pride.de lider', pride.de(con, 'CuentaA01') == {'id': 0x8d, 'nombre': 'FULL', 'marca': '803803427906', 'marca_num': 2001, 'rango': 8, 'rol': 'master', 'lider': 'CuentaA01'}, pride.de(con, 'CuentaA01'))
     r = run(A, 0x17, 0x14, bytes.fromhex('8d00000074ba3f01a2720569f0da5769'))
     check('17/14 -> 17/15 + 17/19 (GUION)', r == [('17/15', '00' * 16), ('17/19', '008d0000000000000000000000000000')], r)
     r = run(B, 0x17, 0x04, bytes.fromhex('08660075006c006c00000c0000000000'))
