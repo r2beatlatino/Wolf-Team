@@ -1,16 +1,15 @@
 # Jugar con dos PC en la misma casa
 
-Una PC hace de servidor (PC 1) y en las dos se juega. Hacen falta la misma red de casa (cable o WiFi) y unos 40 MB además
-del juego. La PC 2 no necesita instalar Python, ni permisos de administrador para el servidor, ni grabaciones.
+Una PC hace de servidor (PC 1) y en las dos se juega. Hace falta que estén en la misma red de casa (cable o WiFi). La PC 2 no necesita instalar Python, ni permisos de administrador para el servidor, ni grabaciones.
 
 | Paso | Dónde | Qué hacer |
 |---|---|---|
-| 1 | PC 1 | `python jugar.py --para-otra-pc C:\WolfOtraPC` arma la carpeta, ya con la IP de la PC 1 |
-| 2 | PC 1 → PC 2 | Copiar esa carpeta y, dentro de ella, la carpeta del juego `WolfVeterano` (USB o red) |
+| 1 | PC 1 | `python jugar.py --para-otra-pc C:\WolfOtraPC --con-juego CuentaA01` arma la carpeta con todo: el juego, Python, la IP de la PC 1 y un botón por cada cuenta que escribas |
+| 2 | PC 1 → PC 2 | Copiar esa carpeta entera (unos 3 GB, por USB o red) |
 | 3 | PC 1 | `python jugar.py` → **Levantar servidor** |
 | 4 | PC 2 | Abrir `JUGAR.bat`: arriba debe decir "Servidor en … : funcionando" |
 | 5 | PC 2 | Escribir el nombre de la cuenta y **Jugar con otra cuenta** |
-| 6 | PC 2 | Si Windows pregunta por la red, **Permitir** |
+| 6 | PC 2 | Si Windows pregunta por la red, **Permitir** (o `PERMITIR_RED.bat` como administrador) |
 | 7 | Las dos | Crear sala en una, entrar desde la otra y jugar una partida |
 
 ## Si algo falla

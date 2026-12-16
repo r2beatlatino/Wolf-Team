@@ -4,7 +4,8 @@
     python jugar.py CuentaA01 CuentaB02  abre esas cuentas directo (sin ventana)
     python jugar.py --captura            guarda una captura de la pantalla (y la deja copiada)
     python jugar.py --para-otra-pc DIR   arma en DIR lo que se copia a otra PC de la casa para jugar contra esta
-                                         (documentacion/DOS_PC.md)
+                                         (documentacion/DOS_PC.md). Con --con-juego copia tambien el juego; las
+                                         cuentas que escribas despues salen ya con su boton
 
 CAPTURAS: con el juego al frente, Impr Pant y Win+Shift+S no responden (el juego se queda con el teclado;
 la imagen no esta bloqueada: medido el 15/12, GetWindowDisplayAffinity = 0). Con la ventana de este
@@ -473,23 +474,34 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
 
 # ----------------------------------------------------------------- otra PC de la casa
 BAT = '@echo off\r\ncd /d "%~dp0"\r\nstart "" python\\pythonw.exe jugar.py\r\n'
+PERMITIR = '''@echo off
+net session >nul 2>&1 || (echo Haz clic derecho en este archivo y elige "Ejecutar como administrador". & pause & exit /b 1)
+set "JUEGO=%~dp0WolfVeterano\\Wolfteam.bin"
+if not exist "%JUEGO%" (echo No encuentro el juego: falta la carpeta WolfVeterano aqui al lado. & pause & exit /b 1)
+netsh advfirewall firewall delete rule name="Wolf Team en casa" >nul
+netsh advfirewall firewall add rule name="Wolf Team en casa" dir=in action=allow program="%JUEGO%" remoteip=localsubnet
+pause
+'''
+# Registros y avisos de error del juego en esta PC: no hacen falta en la otra.
+NO_COPIAR = ('*.log', 'log.txt', 'wvmira_log*', 'WolfTeam_error_report*', 'savedump', '*.bak*')
 LEEME_OTRA = '''WOLF TEAM EN ESTA PC (el servidor esta en la otra)
 
-1. Copia la carpeta del juego, WolfVeterano, DENTRO de esta carpeta (al lado de JUGAR.bat).
+1. Dentro de esta carpeta, al lado de JUGAR.bat, tiene que estar la del juego, WolfVeterano. Si no esta, copiala.
 2. En la otra PC, levanta el servidor con "Levantar servidor".
 3. Aqui, abre JUGAR.bat. Arriba tiene que decir "Servidor: funcionando".
    Si cambio la IP de la otra PC, escribela en la casilla "IP del servidor" y pulsa Guardar.
-4. Escribe el nombre de tu cuenta y pulsa "Jugar con otra cuenta". No uses la misma cuenta en las dos PC a la vez.
+4. Pulsa Jugar en tu cuenta, o escribe otro nombre y pulsa "Jugar con otra cuenta". No uses la misma cuenta en las dos PC a la vez.
 5. La primera vez, Windows pregunta si deja que el juego use la red: pulsa Permitir. Sin eso no se veran en la partida.
+   Si no pregunto o pulsaste otra cosa: clic derecho en PERMITIR_RED.bat, Ejecutar como administrador.
 
 Las dos PC tienen que estar en la misma red de casa. No conviertas esto en un servidor de internet: no comprueba
 contrasenas.
 '''
 
 
-def para_otra_pc(destino, ip=None):
-    """Arma en `destino` lo que necesita la otra PC: este programa, su d3d9.dll, Python y la IP de esta PC. El juego no
-    se copia (lo copia cada uno). No lleva cuentas, base de datos ni grabaciones."""
+def para_otra_pc(destino, ip=None, juego=None, nombres=()):
+    """Arma en `destino` lo que necesita la otra PC: este programa, su d3d9.dll, Python y la IP de esta PC. Con `juego` (su
+    carpeta) lo copia tambien. `nombres`: cuentas que salen con su boton. No lleva base de datos ni grabaciones."""
     ip = ip or ip_de_esta_pc()
     if not ip:
         raise OSError('no encuentro la IP de esta PC: ¿esta conectada a la red de casa?')
@@ -502,11 +514,19 @@ def para_otra_pc(destino, ip=None):
     shutil.copytree(sys.base_prefix, os.path.join(destino, 'python'), ignore=shutil.ignore_patterns(
         'site-packages', 'test', '__pycache__', 'Doc', 'include', 'libs', 'Scripts', 'idlelib', 'ensurepip', '*.pdb'))
     with open(os.path.join(destino, 'datos', 'jugar.json'), 'w', encoding='utf-8') as f:
-        json.dump({'servidor': ip}, f, indent=1)
+        json.dump({'servidor': ip, **({'cuentas_extra': list(nombres)} if nombres else {})}, f, indent=1)
+    with open(os.path.join(destino, 'PERMITIR_RED.bat'), 'w', newline='\r\n') as f:
+        f.write(PERMITIR)
     with open(os.path.join(destino, 'JUGAR.bat'), 'w', newline='') as f:
         f.write(BAT)
     with open(os.path.join(destino, 'LEEME.txt'), 'w', encoding='utf-8-sig') as f:
         f.write(LEEME_OTRA)
+    if juego:
+        copia = os.path.join(destino, 'WolfVeterano')
+        shutil.copytree(juego, copia, ignore=shutil.ignore_patterns(*NO_COPIAR))
+        problema = preparar_dll(copia) or preparar_regalos(copia) or preparar_servidor(copia, ip)
+        if problema:
+            raise OSError(problema)
     return ip
 
 
@@ -738,10 +758,13 @@ def main():
         if len(nombres) < 2:
             sys.exit('Falta la carpeta: python jugar.py --para-otra-pc C:\\WolfOtraPC')
         try:
-            ip = para_otra_pc(nombres[1])
+            resto = [n for n in nombres[2:] if n != '--con-juego']
+            ip = para_otra_pc(nombres[1], nombres=resto,
+                              juego=carpeta_juego(leer_config()) if '--con-juego' in nombres else None)
         except OSError as e:
             sys.exit(f'No se pudo armar: {e}')
-        print(f'Listo: {nombres[1]} (servidor en {ip}). Copiala a la otra PC junto con la carpeta del juego; mira su LEEME.txt.')
+        print(f'Listo: {nombres[1]} (servidor en {ip}). Copiala a la otra PC' + ('' if '--con-juego' in nombres else ' junto con la carpeta del juego')
+              + '; mira su LEEME.txt.')
         return
     cfg = leer_config()
     if 'tamano' not in cfg and len(nombres) + len(juegos_abiertos()) > 2:
