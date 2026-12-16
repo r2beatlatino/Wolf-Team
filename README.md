@@ -55,6 +55,9 @@ vez** (cierra el mutex `SoftnyxWolfTeam.gme` que deja una sola copia). También 
 carpeta del juego y acomoda cada copia en fila, con marco. El juego no trae modo ventana, y sin él la segunda copia
 no puede crear su video. El dll solo hace eso: sin antitrampas ni conexiones; Direct3D escala la imagen.
 
+**Mapas propios** ([cliente/mapas/](cliente/mapas/LEEME.md)): Ice Strike y Torre Tormenta, dos mapas más de Deathmatch que se
+añaden al menú con `python cliente/mapas/instalar.py`.
+
 El `d3d9.dll` del servidor original ("wvmira") **no se usa** en local: `jugar.py` lo aparta (queda como
 `d3d9.dll.veterano`). Lo que trae está anotado en [documentacion/d3d9_del_veterano.md](documentacion/d3d9_del_veterano.md).
 
