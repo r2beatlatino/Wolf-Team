@@ -44,12 +44,15 @@ Programado contra grabaciones reales, pero **nadie lo jugó todavía** en el ser
 | Chat de lobby, de sala y "global" | 2 cuentas, una en sala y otra en lobby | ⬜ falta definir qué es "global" |
 | Eventos del día (lista y detalle) | 1 cuenta | 🟡 |
 | Habilidades del lobo: equipar | 1 cuenta | 🟡 |
-| Garras, tatuajes, personaje y Wolf Special Ability visibles en partida | 2 cuentas | 🟡 |
-| Inventario: caducados al entrar, consumibles por partida, descartar, carrito | 1 cuenta | 🟡 |
-| Mejorar armas: poner y quitar mira, láser, silenciador…; kit completo | 1 cuenta con un arma comprada | 🟡 |
-| Retos (DESAFIAR) y emblemas | 2 cuentas | 🟡 |
-| Ranking de facción: entrar, donar | 2 cuentas | 🟡 |
-| Aviso al agregar a quien ya es amigo | 2 cuentas | 🟡 |
+| Garras visibles en partida | 2 cuentas | ✅ 15/12 |
+| Tatuajes, personaje y animación de Wolf Special Ability en partida | 2 cuentas | 🟡 |
+| Inventario: caducados al entrar, comprar, descartar | 1 cuenta | ✅ 15/12 |
+| Inventario: consumibles por partida, carrito | 1 cuenta | 🟡 |
+| Mejorar armas: poner y quitar mira, láser, silenciador… | 1 cuenta con un arma comprada | ✅ 15/12 |
+| Kit de mejora: comprarlo en la tienda y usarlo | 1 cuenta con un arma comprada | 🟡 |
+| Retos: progreso, premio y emblemas (activar ✅) | 2 cuentas, un headshot con el reto activo | 🟡 |
+| Ranking de facción: entrar, donar | 1 cuenta | ✅ 15/12 |
+| Aviso al agregar a quien ya es amigo | 2 cuentas | ✅ 15/12 |
 | Personajes permanentes propios | 1 cuenta | 🟡 |
 | Sala llena de 16 | 4 cuentas reales + 12 simuladas (herramienta de relleno) | ❌ falta la herramienta |
 
@@ -86,7 +89,9 @@ Hay que decidir qué es **imprescindible** para lanzar y qué puede venir despu�
 | Ruleta navideña (14/50 a 14/61) | Sí | Leída del cliente; premios y precios reales, probabilidades nuestras (`ruleta.json`) | 🟡 probada aparte, falta verla en el juego |
 | Cacería de Wolf jugada (4 o más) | Sí (es uno de los 6 modos) | Grabar con 4 personas | ❌ |
 | Mochila y caja de suministros en partida | Revisar si se usa en el Veterano | Grabar | ❌ |
-| Mejorar arma y forja | Sí (existe en el Veterano) | Grabar | ❌ |
+| Mejorar arma | Sí (existe en el Veterano) | Leído del cliente y probado en el juego | ✅ |
+| Forja | Sí (existe en el Veterano) | Grabar | ❌ |
+| Retos que aún no se cuentan: Asesino, Wolfking, Arrojar, Santa Claus | No | Saber qué avisa el juego | ❌ |
 | ONE A DAY | Sí (existe en el Veterano) | Grabar | ❌ |
 | Premio de los eventos (cómo se entrega) | Sí si hay eventos | Grabar | ❌ |
 | Cuenta GM (insignia y comandos) | Sí, para moderar | Grabar o inventar comandos propios | ❌ |
