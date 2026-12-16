@@ -8,7 +8,7 @@ Una PC hace de servidor (PC 1) y en las dos se juega. Hace falta que estén en l
 | 2 | PC 1 → PC 2 | Copiar esa carpeta entera (unos 3 GB, por USB o red) |
 | 3 | PC 1 | `python jugar.py` → **Levantar servidor** |
 | 4 | PC 2 | Abrir `JUGAR.bat`: arriba debe decir "Servidor en … : funcionando" |
-| 5 | PC 2 | Escribir el nombre de la cuenta y **Jugar con otra cuenta** |
+| 5 | PC 2 | Elegir **Pantalla completa** (una cuenta) o **En ventana** (varias). Escribir el nombre de la cuenta y **Jugar con otra cuenta** |
 | 6 | PC 2 | Si Windows pregunta por la red, **Permitir** (o `PERMITIR_RED.bat` como administrador) |
 | 7 | Las dos | Crear sala en una, entrar desde la otra y jugar una partida |
 

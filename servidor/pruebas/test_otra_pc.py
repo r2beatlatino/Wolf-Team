@@ -68,6 +68,6 @@ if os.path.isfile(jugar.DLL_NUESTRO):
     dentro = {f for _r, _d, fs in os.walk(d) for f in fs}
     check('la carpeta para la otra PC tiene lo justo y ninguna base de datos ni cuenta',
           {'jugar.py', 'JUGAR.bat', 'LEEME.txt', 'd3d9.dll', 'python.exe'} <= dentro and not any(f.endswith(('.db', '.jsonl')) for f in dentro)
-          and json.load(open(os.path.join(d, 'datos', 'jugar.json'))) == {'servidor': '192.168.7.10'})
+          and json.load(open(os.path.join(d, 'datos', 'jugar.json'))) == {'servidor': '192.168.7.10', 'ventana': False})
 print('RESULTADO:', f'OK - otra PC ({sum(res)}/{len(res)})' if all(res) else f'revisar ({sum(res)}/{len(res)})')
 sys.exit(0 if all(res) else 1)

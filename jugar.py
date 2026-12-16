@@ -440,6 +440,9 @@ def jugar(cuenta, cfg, aviso=print, esperar=False):
         aviso(f'No encuentro {EXE} en {juego}. Elige la carpeta del juego.')
         return None
     abiertos = juegos_abiertos()
+    if abiertos and not cfg.get('ventana', True):
+        aviso('En pantalla completa solo cabe un juego. Cierra el que esta abierto o elige "En ventana".')
+        return None
     for pid in abiertos:                               # por si alguna copia se abrio por otro lado
         cerrar_mutex(pid)
     problema = preparar_dll(juego) or preparar_regalos(juego) or preparar_servidor(juego, cfg.get('servidor'))
@@ -490,7 +493,7 @@ LEEME_OTRA = '''WOLF TEAM EN ESTA PC (el servidor esta en la otra)
 2. En la otra PC, levanta el servidor con "Levantar servidor".
 3. Aqui, abre JUGAR.bat. Arriba tiene que decir "Servidor: funcionando".
    Si cambio la IP de la otra PC, escribela en la casilla "IP del servidor" y pulsa Guardar.
-4. Pulsa Jugar en tu cuenta, o escribe otro nombre y pulsa "Jugar con otra cuenta". No uses la misma cuenta en las dos PC a la vez.
+4. Elige "Pantalla completa" (una cuenta) o "En ventana" (varias a la vez). Pulsa Jugar en tu cuenta, o escribe otro nombre y pulsa "Jugar con otra cuenta". No uses la misma cuenta en las dos PC a la vez.
 5. La primera vez, Windows pregunta si deja que el juego use la red: pulsa Permitir. Sin eso no se veran en la partida.
    Si no pregunto o pulsaste otra cosa: clic derecho en PERMITIR_RED.bat, Ejecutar como administrador.
 
@@ -514,7 +517,7 @@ def para_otra_pc(destino, ip=None, juego=None, nombres=()):
     shutil.copytree(sys.base_prefix, os.path.join(destino, 'python'), ignore=shutil.ignore_patterns(
         'site-packages', 'test', '__pycache__', 'Doc', 'include', 'libs', 'Scripts', 'idlelib', 'ensurepip', '*.pdb'))
     with open(os.path.join(destino, 'datos', 'jugar.json'), 'w', encoding='utf-8') as f:
-        json.dump({'servidor': ip, **({'cuentas_extra': list(nombres)} if nombres else {})}, f, indent=1)
+        json.dump({'servidor': ip, 'ventana': False, **({'cuentas_extra': list(nombres)} if nombres else {})}, f, indent=1)
     with open(os.path.join(destino, 'PERMITIR_RED.bat'), 'w', newline='\r\n') as f:
         f.write(PERMITIR)
     with open(os.path.join(destino, 'JUGAR.bat'), 'w', newline='') as f:
@@ -703,16 +706,20 @@ def ventana():
 
     def cambiar_modo():
         cfg['ventana'] = bool(modo.get()); guardar_config(cfg)
+        caja.configure(state='readonly' if cfg['ventana'] else 'disabled')
     fila3 = ttk.Frame(m); fila3.grid(row=5, column=0, sticky='w', pady=(10, 0))
-    ttk.Checkbutton(fila3, text='Modo ventana (para abrir varias cuentas):', variable=modo,
-                    command=cambiar_modo).grid(row=0, column=0, sticky='w')
+    ttk.Radiobutton(fila3, text='Pantalla completa (una sola cuenta)', variable=modo, value=False,
+                    command=cambiar_modo).grid(row=0, column=0, columnspan=3, sticky='w')
+    ttk.Radiobutton(fila3, text='En ventana (una o varias cuentas):', variable=modo, value=True,
+                    command=cambiar_modo).grid(row=1, column=0, sticky='w')
     tam = tk.StringVar(value='{}×{}'.format(*cfg.get('tamano', [800, 600])))
 
     def cambiar_tamano(_=None):
         cfg['tamano'] = [int(v) for v in tam.get().split('×')]; guardar_config(cfg)
     caja = ttk.Combobox(fila3, textvariable=tam, values=[f'{a}×{b}' for a, b in TAMANOS], width=9, state='readonly')
-    caja.grid(row=0, column=1, padx=(6, 0)); caja.bind('<<ComboboxSelected>>', cambiar_tamano)
-    ttk.Label(fila3, text='(640×480: caben 4)', foreground='#666').grid(row=0, column=2, padx=(6, 0))
+    caja.configure(state='readonly' if modo.get() else 'disabled')
+    caja.grid(row=1, column=1, padx=(6, 0)); caja.bind('<<ComboboxSelected>>', cambiar_tamano)
+    ttk.Label(fila3, text='(640×480: caben 4)', foreground='#666').grid(row=1, column=2, padx=(6, 0))
 
     def capturado(ruta, error):
         aviso(error or f'Captura guardada y copiada (pégala con Ctrl+V): {os.path.basename(ruta)}')
